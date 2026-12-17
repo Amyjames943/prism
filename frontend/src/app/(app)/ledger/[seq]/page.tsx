@@ -5,7 +5,7 @@ import {
   getLedgerTransactions,
   isNotFound,
 } from "@/lib/horizon";
-import { formatDate, formatNumber } from "@/lib/format";
+import { formatTimestampUtc, formatNumber } from "@/lib/format";
 import { notFound } from "next/navigation";
 import DetailRow from "@/components/DetailRow";
 import TransactionCard from "@/components/TransactionCard";
@@ -99,7 +99,7 @@ export default async function LedgerPage({ params }: Props) {
 
       <div className="rounded-xl border border-prism-border bg-prism-surface p-6 space-y-4">
         <DetailRow label="Hash" value={ledger.hash} mono />
-        <DetailRow label="Closed At" value={formatDate(ledger.closedAt)} />
+        <DetailRow label="Closed At" value={formatTimestampUtc(ledger.closedAt)} />
         <DetailRow
           label="Protocol Version"
           value={String(ledger.protocolVersion)}
