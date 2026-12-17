@@ -56,7 +56,8 @@ export function parsePageRequest(
   url: URL,
   defaultLimit: number
 ): PageRequest | null {
-  const rawLimit = Number(url.searchParams.get("limit") ?? defaultLimit);
+  const limitParam = url.searchParams.get("limit")?.trim();
+  const rawLimit = Number(limitParam || defaultLimit);
   const limit = Number.isFinite(rawLimit)
     ? Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(rawLimit)))
     : defaultLimit;

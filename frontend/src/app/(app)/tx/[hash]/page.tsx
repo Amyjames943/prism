@@ -26,7 +26,7 @@ import {
 } from "@/lib/xdr";
 import type { AuthorizationEntry, AuthorizedInvocationNode } from "@/types";
 import {
-  formatDate,
+  formatTimestampUtc,
   formatFee,
   formatMemoDetail,
   stroopsToXlm,
@@ -222,7 +222,7 @@ export default async function TxPage({ params }: Props) {
           value={tx.successful ? "✓ Success" : "✗ Failed"}
         />
         <DetailRow label="Ledger" value={String(tx.ledger)} />
-        <DetailRow label="Timestamp" value={formatDate(tx.createdAt)} />
+        <DetailRow label="Timestamp" value={formatTimestampUtc(tx.createdAt)} />
         <DetailRow label="Source" value={tx.sourceAccount} mono />
         {tx.feeAccount && (
           <DetailRow
