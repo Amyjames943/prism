@@ -25,6 +25,9 @@ admin-only upgrade.
   `BytesN<32>`, `Vec<T>`, `Map<K, V>`, `Option<T>`, struct returns, and a
   contract enum.
 - **Failure** — `boom()` always returns `Error::Deliberate`.
+- **Authorization** — `init()` requires the admin's authorization (see #541).
+  `delete_note()` and `upgrade()` are admin-only. This gives Prism a contract
+  to inspect authorization entries and their chain of control.
 - **Upgrades** — `upgrade(new_wasm_hash)` swaps the contract's code for Wasm
   already uploaded to the network, keeping its address and storage. Only the
   admin can call it. This gives the indexer's `__wasm_hash__` upgrade tracking
