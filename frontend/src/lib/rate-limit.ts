@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 const WINDOW_MS = 60_000;
 const DEFAULT_MAX_PER_WINDOW = 30;
+const MAX_BUCKETS = 10_000;
 
 interface Bucket {
   count: number;
@@ -17,12 +18,14 @@ interface Bucket {
  */
 const buckets = new Map<string, Bucket>();
 
-setInterval(() => {
+function sweepExpiredBuckets(): void {
   const now = Date.now();
   for (const [key, bucket] of buckets) {
     if (now > bucket.resetAt) buckets.delete(key);
   }
-}, 5 * 60_000).unref?.();
+}
+
+setInterval(sweepExpiredBuckets, 5 * 60_000).unref?.();
 
 export interface RateLimitResult {
   success: boolean;
@@ -164,6 +167,13 @@ export function rateLimit(
   const bucket = buckets.get(key);
 
   if (!bucket || now > bucket.resetAt) {
+    if (buckets.size >= MAX_BUCKETS) {
+      sweepExpiredBuckets();
+      if (buckets.size >= MAX_BUCKETS) {
+        const firstKey = buckets.keys().next().value;
+        buckets.delete(firstKey);
+      }
+    }
     buckets.set(key, { count: 1, resetAt: now + windowMs });
     return { success: true, remaining: max - 1 };
   }
