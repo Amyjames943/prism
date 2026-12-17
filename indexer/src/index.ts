@@ -6,7 +6,15 @@ import {
 import { createServer, type Server } from "node:http";
 import { pathToFileURL } from "node:url";
 import { Registry, Counter, Gauge, collectDefaultMetrics } from "prom-client";
-import { prisma, findCursor, seedCursor, setCursor, type Db } from "./db.js";
+import {
+  prisma,
+  findCursor,
+  seedCursor,
+  setCursor,
+  findNetworkPassphrase,
+  setNetworkPassphrase,
+  type Db,
+} from "./db.js";
 import {
   decodeContractCreation,
   decodeInvocation,
@@ -48,6 +56,10 @@ const STORAGE_HISTORY_RETENTION_LEDGERS =
   process.env.STORAGE_HISTORY_RETENTION_LEDGERS === undefined
     ? null
     : requirePositiveInt("STORAGE_HISTORY_RETENTION_LEDGERS", 1);
+const STORAGE_PRUNE_INTERVAL_MS = requirePositiveInt(
+  "STORAGE_PRUNE_INTERVAL_MS",
+  300_000
+); // 5 minutes default
 const HEALTH_PORT = requirePositiveInt("HEALTH_PORT", 8080);
 const MAX_LEDGER_LAG = requirePositiveInt("HEALTH_MAX_LEDGER_LAG", 60);
 const BACKOFF_BASE_MS = 1_000;
@@ -526,6 +538,20 @@ async function main(): Promise<void> {
   // Validate only at process startup; unit tests import this module without RPC.
   server = new rpc.Server(requireEnv("SOROBAN_RPC_URL"), { timeout: 10_000 });
   const network = await server.getHealth();
+
+  // Check network passphrase matches stored value
+  const networkPassphrase = server.getNetworkPassphrase();
+  const storedPassphrase = await findNetworkPassphrase();
+  if (storedPassphrase && storedPassphrase !== networkPassphrase) {
+    console.error(
+      `[indexer] fatal: network passphrase mismatch. Database was indexed against "${storedPassphrase}" but RPC is on "${networkPassphrase}"`
+    );
+    process.exit(1);
+  }
+  if (!storedPassphrase) {
+    await setNetworkPassphrase(networkPassphrase);
+  }
+
   const existing = await findCursor();
   if (existing && process.env.INDEXER_START_LEDGER) {
     console.warn(
@@ -550,6 +576,7 @@ async function main(): Promise<void> {
   process.once("SIGINT", requestShutdown);
 
   let consecutiveFailures = 0;
+  let lastPruneTime = Date.now();
   while (!stopping) {
     let delayMs = 0;
     try {
@@ -558,6 +585,7 @@ async function main(): Promise<void> {
       if (stopping) break;
 
       let caughtUp = true;
+      let shouldPrune = false;
       if (cursor < latestNow.sequence || paginationCursor) {
         const page = await fetchPage(
           cursor,
@@ -580,8 +608,15 @@ async function main(): Promise<void> {
         if (page.transactions.length > 0) {
           metricLedgersProcessed.inc();
         }
+        shouldPrune = page.transactions.length >= PAGE_LIMIT;
       }
-      if (STORAGE_HISTORY_RETENTION_LEDGERS !== null && !paginationCursor) {
+      const now = Date.now();
+      const shouldPruneByTime = now - lastPruneTime >= STORAGE_PRUNE_INTERVAL_MS;
+      if (
+        STORAGE_HISTORY_RETENTION_LEDGERS !== null &&
+        !paginationCursor &&
+        (shouldPruneByTime || shouldPrune)
+      ) {
         const pruned = await pruneStorageHistory(
           cursor,
           STORAGE_HISTORY_RETENTION_LEDGERS
@@ -594,6 +629,7 @@ async function main(): Promise<void> {
         );
         if (prunedTtl > 0)
           console.log(`[indexer] pruned ${prunedTtl} old TTL history rows`);
+        lastPruneTime = now;
       }
       consecutiveFailures = 0;
       health.lastPollFailed = false;

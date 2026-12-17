@@ -89,3 +89,18 @@ export async function setBackfillCursor(
     },
   });
 }
+
+export async function findNetworkPassphrase(): Promise<string | null> {
+  const record = await prisma.indexerNetwork.findUnique({ where: { id: 1 } });
+  return record?.networkPassphrase ?? null;
+}
+
+export async function setNetworkPassphrase(
+  networkPassphrase: string
+): Promise<void> {
+  await prisma.indexerNetwork.upsert({
+    where: { id: 1 },
+    update: { networkPassphrase },
+    create: { id: 1, networkPassphrase },
+  });
+}
