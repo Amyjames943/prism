@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { config } from "@/lib/config";
 import { Space_Grotesk, JetBrains_Mono } from "next/font/google";
 import "../globals.css";
@@ -33,11 +34,21 @@ export default function MarketingLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const nonce = (headers().get("x-nonce") as string) || "";
+
   return (
     <html
       lang="en"
       className={`${spaceGrotesk.variable} ${jetbrainsMono.variable}`}
     >
+      <head>
+        <script
+          nonce={nonce}
+          dangerouslySetInnerHTML={{
+            __html: `window.__nonce = ${JSON.stringify(nonce)};`,
+          }}
+        />
+      </head>
       <body>{children}</body>
     </html>
   );
