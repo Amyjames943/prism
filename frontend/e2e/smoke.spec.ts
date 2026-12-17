@@ -68,3 +68,17 @@ test("ledger page shows not-found for malformed ledger sequence", async ({
   await page.goto("/ledger/invalid-sequence");
   await expect(page.getByText("Not Found")).toBeVisible();
 });
+
+test("invoke tool is present on contract page", async ({ page }) => {
+  const contractId = StrKey.encodeContract(Buffer.alloc(32, 1));
+  await page.goto(`/contract/${contractId}`);
+  await expect(
+    page.getByRole("heading", { name: "Invoke (simulate)" })
+  ).toBeVisible();
+});
+
+test("storage lookup form is present on contract page", async ({ page }) => {
+  const contractId = StrKey.encodeContract(Buffer.alloc(32, 1));
+  await page.goto(`/contract/${contractId}`);
+  await expect(page.getByRole("heading", { name: "Storage" })).toBeVisible();
+});

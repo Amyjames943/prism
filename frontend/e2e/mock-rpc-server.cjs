@@ -49,6 +49,51 @@ const fixtures = {
   },
 };
 
+const rpcResponses = {
+  simulateTransaction: {
+    id: "1",
+    jsonrpc: "2.0",
+    result: {
+      error: null,
+      transactionData: "AAAAAgAAAAA=",
+      minFeeRate: 100,
+      minResourceFee: "0",
+      events: [],
+      restorePreamble: null,
+      invocations: [
+        {
+          returnValue: "AAAAAwAAAAE=",
+          events: [],
+        },
+      ],
+    },
+  },
+  getLedgerEntries: {
+    id: "1",
+    jsonrpc: "2.0",
+    result: {
+      entries: [
+        {
+          key: "AAAADwAAAAhGaW5hbGl6ZWQ=",
+          xdr: "AAAADwAAAAhGaW5hbGl6ZWQAAAAAAAAEA",
+          lastModifiedLedgerSeq: "1000000",
+          liveUntilLedgerSeq: null,
+        },
+      ],
+      latestLedger: 1000000,
+    },
+  },
+  getContractData: {
+    id: "1",
+    jsonrpc: "2.0",
+    result: {
+      xdr: "AAAADwAAAAhGaW5hbGl6ZWQAAAAAAAAEA",
+      lastModifiedLedgerSeq: "1000000",
+      liveUntilLedgerSeq: null,
+    },
+  },
+};
+
 const server = http.createServer((req, res) => {
   if (req.url === "/health") {
     res.writeHead(200);
@@ -72,12 +117,39 @@ const server = http.createServer((req, res) => {
       body += chunk;
     });
     req.on("end", () => {
-      let id;
+      let request;
+      let id = null;
       try {
-        id = JSON.parse(body).id;
+        request = JSON.parse(body);
+        id = request.id;
       } catch {
-        id = null;
+        request = null;
       }
+
+      if (!request || !request.method) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32000, message: "No fixture data" },
+          })
+        );
+        return;
+      }
+
+      const methodResponse = rpcResponses[request.method];
+      if (methodResponse) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ...methodResponse,
+            id,
+          })
+        );
+        return;
+      }
+
       res.writeHead(200, { "content-type": "application/json" });
       res.end(
         JSON.stringify({
