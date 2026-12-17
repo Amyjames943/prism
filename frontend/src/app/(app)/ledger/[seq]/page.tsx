@@ -15,13 +15,14 @@ import type { TransactionRecord } from "@/types";
 export const dynamic = "force-dynamic";
 
 interface Props {
-  params: { seq: string };
+  params: Promise<{ seq: string }>;
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const title = `Ledger #${params.seq}`;
+  const { seq } = await params;
+  const title = `Ledger #${seq}`;
   try {
-    const ledger = await getLedger(parseInt(params.seq, 10));
+    const ledger = await getLedger(parseInt(seq, 10));
     const description = `Stellar ledger #${ledger.sequence} with ${formatNumber(ledger.operationCount)} operations and ${formatNumber(ledger.transactionCount)} transactions.`;
     return {
       title,
@@ -31,19 +32,20 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   } catch {
     return {
       title,
-      description: `Stellar ledger #${params.seq}.`,
+      description: `Stellar ledger #${seq}.`,
     };
   }
 }
 
 export default async function LedgerPage({ params }: Props) {
-  if (!/^\d+$/.test(params.seq)) notFound();
-  const seq = parseInt(params.seq, 10);
-  if (seq > 4_294_967_295) notFound();
+  const { seq } = await params;
+  if (!/^\d+$/.test(seq)) notFound();
+  const seqNum = parseInt(seq, 10);
+  if (seqNum > 4_294_967_295) notFound();
 
   let ledger;
   try {
-    ledger = await getLedger(seq);
+    ledger = await getLedger(seqNum);
   } catch (err) {
     if (isNotFound(err)) notFound();
     throw err;
@@ -52,7 +54,7 @@ export default async function LedgerPage({ params }: Props) {
   // Fetch transactions for this ledger. Issue #279.
   let transactions: TransactionRecord[] = [];
   try {
-    const txResult = await getLedgerTransactions(seq, 100);
+    const txResult = await getLedgerTransactions(seqNum, 100);
     transactions = txResult.records;
   } catch {
     // Silently fail if transactions can't be fetched
@@ -61,8 +63,8 @@ export default async function LedgerPage({ params }: Props) {
   // Without a latest ledger we can't tell whether this one is the newest, so
   // leave "next" out rather than link to a ledger that may not exist yet.
   const latest = await getLatestLedger().catch(() => null);
-  const prevSeq = seq > 1 ? seq - 1 : null;
-  const nextSeq = latest && seq < latest.sequence ? seq + 1 : null;
+  const prevSeq = seqNum > 1 ? seqNum - 1 : null;
+  const nextSeq = latest && seqNum < latest.sequence ? seqNum + 1 : null;
 
   return (
     <div>

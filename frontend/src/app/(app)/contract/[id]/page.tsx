@@ -26,17 +26,17 @@ import { EVENT_PAGE_SIZE, INVOCATION_PAGE_SIZE } from "@/lib/contract-lists";
 export const dynamic = "force-dynamic";
 
 interface Props {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const contractId = params.id;
-  const result = await getContractInfo(contractId);
+  const { id } = await params;
+  const result = await getContractInfo(id);
   const info = result.status === "found" ? result.info : null;
-  const title = `Contract ${contractId}`;
+  const title = `Contract ${id}`;
   const description = info
-    ? `Contract ${contractId} on Stellar Soroban — executable: ${info.executable}.`
-    : `Contract ${contractId} on Stellar Soroban.`;
+    ? `Contract ${id} on Stellar Soroban — executable: ${info.executable}.`
+    : `Contract ${id} on Stellar Soroban.`;
   return {
     title,
     description,
@@ -46,7 +46,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function ContractPage({ params }: Props) {
-  const contractId = params.id;
+  const { id } = await params;
+  const contractId = id;
   const contractResult = await getContractInfo(contractId);
   if (contractResult.status === "missing") notFound();
   const info = contractResult.status === "found" ? contractResult.info : null;

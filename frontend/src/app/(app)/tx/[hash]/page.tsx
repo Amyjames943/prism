@@ -38,12 +38,13 @@ import DetailRow from "@/components/DetailRow";
 export const dynamic = "force-dynamic";
 
 interface Props {
-  params: { hash: string };
+  params: Promise<{ hash: string }>;
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const hash = normalizeTransactionHash(params.hash);
-  const displayHash = hash ?? params.hash;
+  const { hash: hashParam } = await params;
+  const hash = normalizeTransactionHash(hashParam);
+  const displayHash = hash ?? hashParam;
   const shortHash = `${displayHash.slice(0, 8)}…${displayHash.slice(-8)}`;
   if (!hash) {
     return {
@@ -75,7 +76,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function TxPage({ params }: Props) {
-  const hash = normalizeTransactionHash(params.hash);
+  const { hash: hashParam } = await params;
+  const hash = normalizeTransactionHash(hashParam);
   if (!hash) notFound();
 
   let tx;
