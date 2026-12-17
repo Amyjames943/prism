@@ -30,6 +30,17 @@ admin-only upgrade.
   admin can call it. This gives the indexer's `__wasm_hash__` upgrade tracking
   a contract we control (see [Upgrade recipe](#upgrade-recipe)).
 
+### Showcase errors
+
+| Error | Code | Condition |
+| --- | --- | --- |
+| `AlreadyInitialized` | 1 | Called `init` more than once |
+| `NotInitialized` | 2 | Called a function before `init` |
+| `NoteTooLong` | 3 | Tried to write a note longer than 200 bytes |
+| `NoSuchNote` | 4 | Tried to read or delete a note that doesn't exist |
+| `Deliberate` | 5 | Called `boom()` (always fails) |
+| `SessionTooLong` | 6 | Called `start_session` with more than 7 days of ledgers |
+
 ## Local development
 
 Run commands from the repository root. Each command below includes a typical
