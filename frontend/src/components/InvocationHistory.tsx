@@ -53,34 +53,73 @@ export default function InvocationHistory({
       {notice}
       <div className="space-y-2">
         {items.map((item) => (
-          <Link
+          <div
             key={item.txHash}
-            href={`/tx/${item.txHash}`}
-            className="flex items-center justify-between gap-3 rounded-lg border border-prism-border bg-prism-surface p-3 hover:border-prism-accent transition text-sm"
+            className="rounded-lg border border-prism-border bg-prism-surface p-3 text-sm"
           >
-            <div className="flex items-center gap-3 min-w-0">
-              <span
-                className={`text-xs px-2 py-0.5 rounded font-mono shrink-0 ${
-                  item.successful
-                    ? "bg-prism-green/20 text-prism-green"
-                    : "bg-prism-red/20 text-prism-red"
-                }`}
-              >
-                {item.successful ? "ok" : "fail"}
-              </span>
-              <span className="font-mono text-prism-accent truncate">
-                {item.functionName ?? "(unknown fn)"}
-              </span>
-              <span className="text-prism-muted font-mono text-xs truncate hidden sm:inline">
-                {shortHash(item.txHash)}
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span
+                  className={`text-xs px-2 py-0.5 rounded font-mono shrink-0 ${
+                    item.successful
+                      ? "bg-prism-green/20 text-prism-green"
+                      : "bg-prism-red/20 text-prism-red"
+                  }`}
+                >
+                  {item.successful ? "ok" : "fail"}
+                </span>
+                <Link
+                  href={`/tx/${item.txHash}`}
+                  className="font-mono text-prism-accent truncate hover:underline"
+                >
+                  {item.functionName ?? "(unknown fn)"}
+                </Link>
+                <span className="text-prism-muted font-mono text-xs truncate hidden sm:inline">
+                  {shortHash(item.txHash)}
+                </span>
+              </div>
+              <span className="text-prism-muted text-xs shrink-0">
+                <RelativeTime iso={item.timestamp} />
               </span>
             </div>
-            <span className="text-prism-muted text-xs shrink-0">
-              <RelativeTime iso={item.timestamp} />
-            </span>
-          </Link>
+            {item.caller && (
+              <p className="text-xs text-prism-muted mt-1">
+                Caller{" "}
+                <Link
+                  href={`/account/${item.caller}`}
+                  title={item.caller}
+                  className="font-mono text-prism-accent hover:underline"
+                >
+                  {shortAddress(item.caller)}
+                </Link>
+              </p>
+            )}
+            {item.args && item.args.length > 0 && <ArgList args={item.args} />}
+          </div>
         ))}
       </div>
     </>
+  );
+}
+
+/** A Stellar address or hash, shortened for a row. The full value stays in the link's title. */
+function shortAddress(value: string): string {
+  return value.length > 12 ? `${value.slice(0, 6)}…${value.slice(-6)}` : value;
+}
+
+/** The argument list, collapsed to one truncated line until the row is expanded. */
+function ArgList({ args }: { args: string[] }) {
+  return (
+    <details className="mt-1 text-xs">
+      <summary className="cursor-pointer text-prism-muted">
+        Args ({args.length}):{" "}
+        <span className="font-mono">{args.join(", ")}</span>
+      </summary>
+      <ol className="mt-1 space-y-0.5 font-mono break-all">
+        {args.map((arg, i) => (
+          <li key={i}>{arg}</li>
+        ))}
+      </ol>
+    </details>
   );
 }

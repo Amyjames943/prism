@@ -69,6 +69,25 @@ type EnvLike = Record<string, string | undefined>;
 
 const trimSlashes = (url: string): string => url.replace(/\/+$/, "");
 
+function validateUrl(value: string, varName: string): string {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      throw new Error(
+        `${varName}="${value}" has unsupported scheme "${url.protocol}" (expected http: or https:)`
+      );
+    }
+    return value;
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("unsupported scheme")) {
+      throw err;
+    }
+    throw new Error(
+      `${varName}="${value}" is not a valid URL (required for http: or https:)`
+    );
+  }
+}
+
 /**
  * Build the effective config from an environment.
  *
@@ -83,6 +102,7 @@ const trimSlashes = (url: string): string => url.replace(/\/+$/, "");
 export function resolveConfig(env: EnvLike): PrismConfig {
   const network = parseNetwork(env.NEXT_PUBLIC_NETWORK);
   const siteUrl = env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+  validateUrl(siteUrl, "NEXT_PUBLIC_SITE_URL");
 
   if (network === "local") {
     const missing: string[] = [];
@@ -99,6 +119,8 @@ export function resolveConfig(env: EnvLike): PrismConfig {
         `NEXT_PUBLIC_NETWORK=local requires ${missing.join(", ")} (a local network has no public defaults).`
       );
     }
+    validateUrl(horizonUrl, "NEXT_PUBLIC_HORIZON_URL");
+    validateUrl(sorobanRpcUrl, "NEXT_PUBLIC_SOROBAN_RPC_URL");
     return {
       network,
       networkPassphrase,
@@ -109,11 +131,15 @@ export function resolveConfig(env: EnvLike): PrismConfig {
   }
 
   const defaults = DEFAULT_ENDPOINTS[network];
+  const horizonUrl = env.NEXT_PUBLIC_HORIZON_URL || defaults.horizon;
+  const sorobanRpcUrl = env.NEXT_PUBLIC_SOROBAN_RPC_URL || defaults.rpc;
+  validateUrl(horizonUrl, "NEXT_PUBLIC_HORIZON_URL");
+  validateUrl(sorobanRpcUrl, "NEXT_PUBLIC_SOROBAN_RPC_URL");
   return {
     network,
     networkPassphrase: PUBLIC_PASSPHRASES[network],
-    horizonUrl: trimSlashes(env.NEXT_PUBLIC_HORIZON_URL || defaults.horizon),
-    sorobanRpcUrl: trimSlashes(env.NEXT_PUBLIC_SOROBAN_RPC_URL || defaults.rpc),
+    horizonUrl: trimSlashes(horizonUrl),
+    sorobanRpcUrl: trimSlashes(sorobanRpcUrl),
     siteUrl,
   };
 }
@@ -171,15 +197,22 @@ export function passphraseWarning(
   );
 }
 
-const rpcPassphraseCache = new Map<string, Promise<string>>();
+interface CacheEntry {
+  promise: Promise<string>;
+  expiresAt: number;
+}
+
+const rpcPassphraseCache = new Map<string, CacheEntry>();
 
 /**
  * The passphrase a Soroban RPC node reports from its getNetwork method, cached
- * per URL. A failed lookup is evicted so the next call retries it.
+ * per URL. A failed lookup is cached for 30 seconds to avoid hammering the node
+ * on every request while it is recovering.
  */
 export function getRpcPassphrase(rpcUrl: string): Promise<string> {
+  const now = Date.now();
   const cached = rpcPassphraseCache.get(rpcUrl);
-  if (cached) return cached;
+  if (cached && cached.expiresAt > now) return cached.promise;
 
   const pending = fetch(rpcUrl, {
     method: "POST",
@@ -195,8 +228,11 @@ export function getRpcPassphrase(rpcUrl: string): Promise<string> {
     return passphrase;
   });
 
-  rpcPassphraseCache.set(rpcUrl, pending);
-  pending.catch(() => rpcPassphraseCache.delete(rpcUrl));
+  const expiresAt = now + 30_000;
+  rpcPassphraseCache.set(rpcUrl, { promise: pending, expiresAt });
+  pending.catch(() => {
+    // Keep failed lookups cached for 30 seconds to avoid hammering during recovery
+  });
   return pending;
 }
 
@@ -214,6 +250,42 @@ export async function rpcNetworkWarnings(cfg: PrismConfig): Promise<string[]> {
   }
   const warning = passphraseWarning(cfg, reported);
   return warning ? [warning] : [];
+}
+
+/**
+ * Get the network passphrase that the indexer was started against.
+ * Returns null if the indexer is not configured or not found.
+ */
+export async function getIndexerNetworkPassphrase(): Promise<string | null> {
+  try {
+    const res = await fetch("/api/indexer-network", {
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { networkPassphrase?: unknown };
+    if (typeof data.networkPassphrase === "string")
+      return data.networkPassphrase;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Warnings from comparing the indexer's network passphrase with the configured
+ * one. The indexer not being available yields no warning.
+ */
+export async function indexerNetworkWarnings(cfg: PrismConfig): Promise<string[]> {
+  const indexerPassphrase = await getIndexerNetworkPassphrase();
+  if (!indexerPassphrase) return [];
+
+  if (indexerPassphrase === cfg.networkPassphrase) return [];
+
+  return [
+    `Indexer was started against network passphrase "${indexerPassphrase}", ` +
+    `but NEXT_PUBLIC_NETWORK is set to ${cfg.network} ("${cfg.networkPassphrase}"). ` +
+    `Data in the database may not match the configured network.`,
+  ];
 }
 
 export const config: PrismConfig = resolveConfig(process.env);

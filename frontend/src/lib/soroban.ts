@@ -99,6 +99,21 @@ export type ContractInfoResult =
   | { status: "missing" }
   | { status: "unavailable" };
 
+/** Read a WASM code entry by hash. Returns null when RPC has no such entry or cannot answer. */
+async function fetchCodeEntry(
+  wasmHashHex: string
+): Promise<rpc.Api.LedgerEntryResult | null> {
+  try {
+    const key = xdr.LedgerKey.contractCode(
+      new xdr.LedgerKeyContractCode({ hash: Buffer.from(wasmHashHex, "hex") })
+    );
+    const { entries } = await server().getLedgerEntries(key);
+    return entries[0]?.val ? entries[0] : null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchContractInfo(
   contractId: string
 ): Promise<ContractInfoResult> {
@@ -146,6 +161,28 @@ async function fetchContractInfo(
     };
   } catch {
     return { status: "unavailable" };
+  }
+
+  // The instance and the WASM code entry each have their own TTL. Read the code
+  // entry in a second call, because its key needs the hash from the instance.
+  const [latest, codeEntry] = await Promise.all([
+    latestLedgerSeq(),
+    info.wasmHash ? fetchCodeEntry(info.wasmHash) : Promise.resolve(null),
+  ]);
+  if (latest !== null) {
+    info.instanceState = classifyStorageEntry(
+      "persistent",
+      info.liveUntilLedgerSeq,
+      latest
+    );
+    if (codeEntry) {
+      info.codeLiveUntilLedgerSeq = codeEntry.liveUntilLedgerSeq;
+      info.codeState = classifyStorageEntry(
+        "persistent",
+        codeEntry.liveUntilLedgerSeq,
+        latest
+      );
+    }
   }
 
   try {
@@ -344,18 +381,6 @@ export function _clearWasmAbiCacheForTesting(): void {
   wasmAbiCache.clear();
 }
 
-/**
- * Fetch recent events emitted by a contract. Uses the indexer's full
- * (forward-only, since-launch) history when one is configured
- * (DATABASE_URL set); otherwise falls back to the RPC node's retention
- * window (public nodes typically retain ~24h) — not full history.
- */
-export async function getContractEvents(
-  contractId: string,
-  limit = EVENT_PAGE_SIZE
-): Promise<ContractEvent[]> {
-  return (await getContractEventsPage(contractId, { limit })).items;
-}
 
 export interface ContractEventsPage extends HistoryPage<ContractEvent> {
   /**
@@ -485,12 +510,6 @@ async function getContractEventsFromRpc(
   }
 }
 
-export async function getInvocationHistory(
-  contractId: string,
-  limit = INVOCATION_PAGE_SIZE
-): Promise<InvocationHistoryItem[]> {
-  return (await getInvocationHistoryPage(contractId, { limit })).items;
-}
 
 export interface InvocationHistoryPage extends HistoryPage<InvocationHistoryItem> {
   /**
@@ -516,6 +535,7 @@ export async function getInvocationHistoryPage(
         functionName: i.functionName,
         args: Array.isArray(i.args) ? i.args.map((a) => String(a)) : undefined,
         successful: i.successful,
+        caller: i.sourceAccount || undefined,
       })),
       nextCursor: indexed.nextCursor,
       error: null,

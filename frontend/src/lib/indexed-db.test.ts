@@ -5,6 +5,13 @@ import {
   getIndexedStorageEntries,
   isIndexerConfigured,
   poolConfigFromEnv,
+  getIndexedInvocationReturnValue,
+  getIndexedInvocations,
+  getIndexedContract,
+  getIndexedContractsByCreator,
+  getIndexedTransactionEvents,
+  getIndexedEvents,
+  getIndexedStorageEntries,
 } from "./indexed-db";
 
 const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }));
@@ -15,6 +22,7 @@ vi.mock("pg", () => ({
 }));
 
 const DATABASE_URL = "postgresql://prism:prism@db.example.com:5432/prism";
+const REAL_DATABASE_URL = process.env.DATABASE_URL;
 
 describe("poolConfigFromEnv", () => {
   it("keeps pg's defaults when nothing is configured", () => {

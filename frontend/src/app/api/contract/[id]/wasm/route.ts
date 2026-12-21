@@ -17,8 +17,16 @@ interface Params {
 export async function GET(req: Request, { params }: Params) {
   const limited = await rateLimitRequest(req, { scope: "contract-wasm" });
   if (limited) return limited;
+
+  const { result, headers: rateLimitHeaders } = await getRateLimitResult(req, {
+    scope: "contract-wasm",
+  });
+
   if (!isContractId(params.id))
-    return NextResponse.json({ error: "Invalid contract ID" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid contract ID" },
+      { status: 400, headers: rateLimitHeaders }
+    );
 
   // Default is the parsed ABI as JSON; ?format=wasm returns the raw bytecode.
   const format = new URL(req.url).searchParams.get("format") ?? "json";
@@ -33,17 +41,17 @@ export async function GET(req: Request, { params }: Params) {
   if (result.status === "missing") {
     return NextResponse.json({ error: "Contract not found" }, { status: 404 });
   }
-  if (result.status === "unavailable") {
+  if (result_.status === "unavailable") {
     return NextResponse.json(
       { error: "Contract lookup unavailable" },
-      { status: 502 }
+      { status: 502, headers: rateLimitHeaders }
     );
   }
-  const { info } = result;
+  const { info } = result_;
   if (info.executable !== "wasm") {
     return NextResponse.json(
       { error: "This contract has no WASM; it is a Stellar Asset Contract" },
-      { status: 400 }
+      { status: 400, headers: rateLimitHeaders }
     );
   }
   if (format === "wasm") {
@@ -68,8 +76,15 @@ export async function GET(req: Request, { params }: Params) {
   if (!wasm) {
     return NextResponse.json(
       { error: "Could not fetch WASM bytecode" },
-      { status: 502 }
+      { status: 502, headers: rateLimitHeaders }
     );
   }
-  return NextResponse.json(wasm);
+
+  const responseHeaders: Record<string, string> = { ...rateLimitHeaders };
+  if (wasm.updatedAt) {
+    responseHeaders["Cache-Control"] = "public, max-age=31536000, immutable";
+    responseHeaders["ETag"] = `"${params.id}"`;
+  }
+
+  return NextResponse.json(wasm, { headers: responseHeaders });
 }
