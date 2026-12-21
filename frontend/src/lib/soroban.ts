@@ -328,6 +328,17 @@ export async function getContractWasmInfo(
   }
 }
 
+/** The raw WASM bytecode, for download. Null when RPC cannot return it. */
+export async function getContractWasmBytes(
+  contractId: string
+): Promise<Buffer | null> {
+  try {
+    return await server().getContractWasmByContractId(contractId);
+  } catch {
+    return null;
+  }
+}
+
 /** Exported for testing only — clears the in-memory WASM ABI cache. */
 export function _clearWasmAbiCacheForTesting(): void {
   wasmAbiCache.clear();
