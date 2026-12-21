@@ -128,7 +128,7 @@ The Postgres port is published only on `127.0.0.1`. Compose uses `prism` as a lo
 
 Every `/api/*` route is rate-limited per client: 30 requests per minute, except `/api/contract/[id]/simulate` at 10 per minute. Each route keeps its own counter, so hitting the limit on one route doesn't block the others. Over the limit, the API returns `429` with a `Retry-After` header (in seconds).
 
-**How a client is identified.** Prism only trusts `X-Forwarded-For` when `TRUST_PROXY` is set to a non-empty value other than `false`. With the default (unset), the header is ignored and all requests to a route share the `direct` bucket; the App Router does not expose the socket address. Set `TRUST_PROXY=1` only when a trusted proxy sits in front of Prism and strips or rewrites the header. Prism then uses the **first (leftmost) entry** as the client's address. A trusted proxy must never pass through a client-supplied value unchanged.
+**How a client is identified.** Prism only trusts `X-Forwarded-For` when `TRUST_PROXY` is set to a non-empty value other than `false`. With the default (unset), the header is ignored and all requests to a route share the `direct` bucket; the App Router does not expose the socket address. `TRUST_PROXY` is a hop count (or `true` meaning `1`): `TRUST_PROXY=1` takes the IP one position from the right, `TRUST_PROXY=2` takes two from the right, and so on. This handles proxies that append to the header; a typical nginx or Caddy config appends, so the client's real IP ends up rightmost after the proxy adds its own address. Falls back to `"direct"` when the header has fewer entries than the hop count.
 
 **Where counters live.** The in-memory limiter is per process, resets on restart, and is not shared across replicas. `RATE_LIMIT_REDIS_URL` selects a shared Redis store for routes using the asynchronous limiter (currently `/api/tx/[hash]`). Routes using the synchronous `rateLimitRequest` helper still use their per-process in-memory buckets.
 
@@ -169,7 +169,7 @@ Every response carries these headers, set in `frontend/next.config.js`:
 | `X-Content-Type-Options` | `nosniff` | Stops browsers from guessing a response's content type. |
 | `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=(), usb=()` | Turns off browser features Prism does not use. |
 
-`Strict-Transport-Security` is opt-in. Set `ENABLE_HSTS=1` for a production deployment that is served over HTTPS everywhere, and Prism then sends `max-age=31536000; includeSubDomains`. Leave it unset while the site is still reachable over plain HTTP, because browsers that have seen the header refuse HTTP for a year. Next.js reads `headers()` at build time, so set the variable for `npm run build`, not only at runtime. The provided Dockerfile does not pass it into the build stage, so Docker users need to add an `ARG` for it there.
+`Strict-Transport-Security` is opt-in. Set `ENABLE_HSTS=1` for a production deployment that is served over HTTPS everywhere, and Prism then sends `max-age=31536000; includeSubDomains`. Leave it unset while the site is still reachable over plain HTTP, because browsers that have seen the header refuse HTTP for a year. Next.js reads `headers()` at build time, so set the variable for `npm run build`, not only at runtime. With Docker, pass `--build-arg ENABLE_HSTS=1` to the build command or set `ENABLE_HSTS=1` as an environment variable before `docker-compose build`.
 
 ---
 

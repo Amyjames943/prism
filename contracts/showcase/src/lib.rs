@@ -3,49 +3,68 @@
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, Address, Bytes, BytesN,
-    ContractExecutable, Env, Map, String, Symbol, Vec,
+    ContractExecutable, Duration, Env, Map, MuxedAddress, String, Symbol, Vec,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
 const PERSISTENT_THRESHOLD: u32 = DAY_IN_LEDGERS * 30;
 const PERSISTENT_EXTEND_TO: u32 = DAY_IN_LEDGERS * 90;
 const MAX_NOTE_LEN: u32 = 200;
+const MAX_SESSION_LEDGERS: u32 = DAY_IN_LEDGERS * 7;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum Error {
+    /// The contract has already been initialized. init() can only be called once.
     AlreadyInitialized = 1,
+    /// The contract has not been initialized yet. Call init() first.
     NotInitialized = 2,
+    /// The note body exceeds the maximum length of 200 characters.
     NoteTooLong = 3,
+    /// The requested note does not exist.
     NoSuchNote = 4,
+    /// An intentional error for testing error handling.
     Deliberate = 5,
+    SessionTooLong = 6,
 }
 
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
+    /// Storage key for the contract administrator's address.
     Admin,
+    /// Storage key for the counter value.
     Counter,
+    /// Storage key for a named note, indexed by symbol.
     Note(Symbol),
+    /// Storage key for a vector of values.
     Values,
+    /// Storage key for a map of labels.
     Labels,
+    /// Storage key for a session's expiration ledger sequence, indexed by address.
     Session(Address),
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Note {
+    /// The address of the note's author.
     pub author: Address,
+    /// The content of the note (max 200 characters).
     pub body: String,
+    /// The revision number of this note, incremented each time it's updated.
     pub revision: u32,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Stats {
+    /// The current counter value.
     pub counter: u32,
+    /// The address of the contract administrator.
     pub admin: Address,
+    /// The address of the contract itself.
     pub contract: Address,
 }
 
@@ -121,6 +140,7 @@ impl Showcase {
         if env.storage().instance().has(&DataKey::Admin) {
             return Err(Error::AlreadyInitialized);
         }
+        admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Counter, &0u32);
         Initialized {
@@ -210,7 +230,10 @@ impl Showcase {
         Ok(())
     }
 
-    pub fn start_session(env: Env, who: Address, ledgers: u32) {
+    pub fn start_session(env: Env, who: Address, ledgers: u32) -> Result<(), Error> {
+        if ledgers > MAX_SESSION_LEDGERS {
+            return Err(Error::SessionTooLong);
+        }
         let key = DataKey::Session(who.clone());
         let expires_at = env.ledger().sequence().saturating_add(ledgers.max(1));
         env.storage().temporary().set(&key, &expires_at);
@@ -218,6 +241,7 @@ impl Showcase {
             .temporary()
             .extend_ttl(&key, ledgers.max(1), ledgers.max(1));
         SessionStarted { who, expires_at }.publish(&env);
+        Ok(())
     }
 
     pub fn session(env: Env, who: Address) -> Option<u32> {
@@ -326,6 +350,21 @@ impl Showcase {
             new_wasm_hash,
         }
         .publish(&env);
+        Ok(())
+    }
+
+    pub fn echo_muxed_address(muxed: MuxedAddress) -> MuxedAddress {
+        muxed
+    }
+
+    pub fn echo_duration(duration: Duration) -> Duration {
+        duration
+    }
+
+    pub fn transfer_token(env: Env, token: Address, to: Address, amount: i128) -> Result<(), Error> {
+        use soroban_sdk::token;
+        let client = token::Client::new(&env, &token);
+        let _result = client.transfer(&env.current_contract_address(), &to, &amount);
         Ok(())
     }
 }
