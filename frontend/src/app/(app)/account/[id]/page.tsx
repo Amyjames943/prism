@@ -43,6 +43,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 }
 
+
 export default async function AccountPage({ params, searchParams }: Props) {
   const { id } = await params;
   const searchParamsData = searchParams ? await searchParams : {};
@@ -109,7 +110,6 @@ export default async function AccountPage({ params, searchParams }: Props) {
           <DetailRow
             label="Sponsor"
             value={account.sponsor}
-            mono
             link={`/account/${account.sponsor}`}
           />
         )}
