@@ -16,10 +16,15 @@ const MAX_SESSION_LEDGERS: u32 = DAY_IN_LEDGERS * 7;
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum Error {
+    /// The contract has already been initialized. init() can only be called once.
     AlreadyInitialized = 1,
+    /// The contract has not been initialized yet. Call init() first.
     NotInitialized = 2,
+    /// The note body exceeds the maximum length of 200 characters.
     NoteTooLong = 3,
+    /// The requested note does not exist.
     NoSuchNote = 4,
+    /// An intentional error for testing error handling.
     Deliberate = 5,
     SessionTooLong = 6,
 }
@@ -27,27 +32,39 @@ pub enum Error {
 #[contracttype]
 #[derive(Clone)]
 pub enum DataKey {
+    /// Storage key for the contract administrator's address.
     Admin,
+    /// Storage key for the counter value.
     Counter,
+    /// Storage key for a named note, indexed by symbol.
     Note(Symbol),
+    /// Storage key for a vector of values.
     Values,
+    /// Storage key for a map of labels.
     Labels,
+    /// Storage key for a session's expiration ledger sequence, indexed by address.
     Session(Address),
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Note {
+    /// The address of the note's author.
     pub author: Address,
+    /// The content of the note (max 200 characters).
     pub body: String,
+    /// The revision number of this note, incremented each time it's updated.
     pub revision: u32,
 }
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Stats {
+    /// The current counter value.
     pub counter: u32,
+    /// The address of the contract administrator.
     pub admin: Address,
+    /// The address of the contract itself.
     pub contract: Address,
 }
 
