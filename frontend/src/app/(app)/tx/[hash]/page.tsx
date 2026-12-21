@@ -20,11 +20,17 @@ import {
   decodeAuthorizations,
   decodeDeployments,
   decodeInvocations,
+  decodePreconditions,
+  decodeSignatures,
   decodeTransactionFailure,
   describeCredentials,
   getResourceUsage,
 } from "@/lib/xdr";
-import type { AuthorizationEntry, AuthorizedInvocationNode } from "@/types";
+import type {
+  AuthorizationEntry,
+  AuthorizedInvocationNode,
+  TransactionPreconditions,
+} from "@/types";
 import {
   formatTimestampUtc,
   formatFee,
@@ -34,6 +40,8 @@ import {
 } from "@/lib/format";
 import { notFound } from "next/navigation";
 import DetailRow from "@/components/DetailRow";
+import { addressHref } from "@/lib/linkify";
+import { splitMuxedAddress } from "@/lib/muxed";
 
 export const dynamic = "force-dynamic";
 
@@ -112,6 +120,8 @@ export default async function TxPage({ params }: Props) {
     authorizations.find((a) => a.operationIndex === operationIndex)?.entries ??
     [];
   const resources = envelope ? getResourceUsage(envelope, tx.fee) : null;
+  const preconditions = envelope ? decodePreconditions(envelope) : null;
+  const signatures = envelope ? decodeSignatures(envelope) : null;
   // A Soroban transaction has one operation, so its return value belongs to
   // the invocation or the contract it creates.
   const returnValue =
@@ -161,6 +171,8 @@ export default async function TxPage({ params }: Props) {
       ? await getTransactionOperations(hash).catch(() => [])
       : [];
   const memo = tx.memo ? formatMemoDetail(tx.memo, tx.memoType) : null;
+  const envelopeLink = xdrLink(tx.envelopeXdr);
+  const resultLink = xdrLink(tx.resultXdr);
 
   // Resource usage describes the whole transaction, so it is rendered once —
   // under the first invocation when there is one, or on its own otherwise.
@@ -221,15 +233,37 @@ export default async function TxPage({ params }: Props) {
           label="Status"
           value={tx.successful ? "✓ Success" : "✗ Failed"}
         />
-        <DetailRow label="Ledger" value={String(tx.ledger)} />
+        <DetailRow
+          label="Ledger"
+          value={String(tx.ledger)}
+          link={`/ledger/${tx.ledger}`}
+        />
         <DetailRow label="Timestamp" value={formatTimestampUtc(tx.createdAt)} />
-        <DetailRow label="Source" value={tx.sourceAccount} mono />
+        <DetailRow
+          label="Source"
+          value={tx.sourceAccountMuxed ?? tx.sourceAccount}
+          mono
+          link={addressHref(tx.sourceAccount)}
+        />
+        {tx.sourceAccountMuxed && (
+          <DetailRow
+            label="Muxed ID"
+            value={splitMuxedAddress(tx.sourceAccountMuxed)?.id ?? "unknown"}
+            mono
+          />
+        )}
         {tx.feeAccount && (
           <DetailRow
             label="Fee Source"
-            value={tx.feeAccount}
+            value={tx.feeAccountMuxed ?? tx.feeAccount}
             mono
-            link={`/account/${tx.feeAccount}`}
+            link={addressHref(tx.feeAccount)}
+          />
+        )}
+        {tx.feeAccountMuxed && (
+          <DetailRow
+            label="Fee Muxed ID"
+            value={splitMuxedAddress(tx.feeAccountMuxed)?.id ?? "unknown"}
           />
         )}
         <DetailRow
@@ -263,7 +297,41 @@ export default async function TxPage({ params }: Props) {
             label="Fee Bump Hash"
             value={tx.feeBumpTransaction.hash}
             mono
+            link={`/tx/${tx.feeBumpTransaction.hash}`}
           />
+        )}
+        {preconditions?.timeBounds && (
+          <DetailRow label="Time Bounds" value={describeTimeBounds(preconditions.timeBounds)} />
+        )}
+        {preconditions?.ledgerBounds && (
+          <DetailRow
+            label="Ledger Bounds"
+            value={`${preconditions.ledgerBounds.minLedger} to ${preconditions.ledgerBounds.maxLedger || "no max"}`}
+          />
+        )}
+        {preconditions?.minSeqNum && (
+          <DetailRow label="Min Sequence" value={preconditions.minSeqNum} mono />
+        )}
+        {preconditions?.minSeqAge && (
+          <DetailRow label="Min Sequence Age" value={`${preconditions.minSeqAge} s`} />
+        )}
+        {!!preconditions?.minSeqLedgerGap && (
+          <DetailRow
+            label="Min Sequence Ledger Gap"
+            value={String(preconditions.minSeqLedgerGap)}
+          />
+        )}
+        {!!preconditions?.extraSignerCount && (
+          <DetailRow
+            label="Extra Signers"
+            value={String(preconditions.extraSignerCount)}
+          />
+        )}
+        {signatures && (
+          <DetailRow label="Signatures" value={describeSignatures(signatures.outer)} mono />
+        )}
+        {signatures?.inner && (
+          <DetailRow label="Inner Signatures" value={describeSignatures(signatures.inner)} mono />
         )}
         <DetailRow label="Operations" value={String(tx.operationCount)} />
         {memo && (
@@ -290,7 +358,12 @@ export default async function TxPage({ params }: Props) {
                   )}
                 </p>
                 {op.sourceAccount && (
-                  <DetailRow label="Source" value={op.sourceAccount} mono />
+                  <DetailRow
+                    label="Source"
+                    value={op.sourceAccount}
+                    mono
+                    link={addressHref(op.sourceAccount)}
+                  />
                 )}
                 {op.fields.map((field) => (
                   <DetailRow
@@ -298,6 +371,7 @@ export default async function TxPage({ params }: Props) {
                     label={field.label}
                     value={field.value}
                     mono={field.mono}
+                    link={field.href}
                   />
                 ))}
               </li>
@@ -450,6 +524,20 @@ export default async function TxPage({ params }: Props) {
         </div>
       ))}
 
+      <div className="mt-6 rounded-xl border border-prism-border bg-prism-surface p-6 space-y-4">
+        <h2 className="text-lg font-semibold">Raw XDR</h2>
+        <DetailRow
+          label="Envelope"
+          value={envelopeLink.label}
+          link={envelopeLink.href}
+        />
+        <DetailRow
+          label="Result"
+          value={resultLink.label}
+          link={resultLink.href}
+        />
+      </div>
+
       {events.length > 0 && (
         <div className="mt-6 rounded-xl border border-prism-border bg-prism-surface p-6">
           <h2 className="text-lg font-semibold mb-4">Events</h2>
@@ -505,4 +593,34 @@ function AuthorizedCall({ node }: { node: AuthorizedInvocationNode }) {
       )}
     </li>
   );
+}
+
+/** Longest XDR blob the decoder can be opened with prefilled. Matches MAX_LINKABLE_LENGTH in XdrDecoder.tsx. */
+const XDR_PREFILL_LIMIT = 3000;
+
+/** A link to the XDR decoder. Past the limit the URL can't carry the blob, so the link opens the bare decoder. */
+function xdrLink(blob: string): { href: string; label: string } {
+  if (blob.length <= XDR_PREFILL_LIMIT) {
+    return {
+      href: `/xdr?input=${encodeURIComponent(blob)}`,
+      label: "Open in XDR decoder",
+    };
+  }
+  return { href: "/xdr", label: "Too long to link; paste it into the decoder" };
+}
+
+/** A time window as dates. A bound of 0 is open. */
+function describeTimeBounds(
+  bounds: NonNullable<TransactionPreconditions["timeBounds"]>
+): string {
+  const at = (seconds: string) =>
+    formatTimestampUtc(new Date(Number(seconds) * 1000).toISOString());
+  const from = bounds.minTime === "0" ? "no start" : at(bounds.minTime);
+  const to = bounds.maxTime === "0" ? "no end" : at(bounds.maxTime);
+  return `${from} to ${to}`;
+}
+
+function describeSignatures(hints: string[]): string {
+  if (hints.length === 0) return "none";
+  return `${hints.length} (hints ${hints.join(", ")})`;
 }
