@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MuxedAccount, StrKey, xdr } from "@stellar/stellar-sdk";
 import {
   baseTransaction,
   contractId,
@@ -14,7 +15,12 @@ import {
   source,
 } from "./fixtures/tx";
 import { formatMemoDetail } from "./format";
-import { getResourceUsage } from "./xdr";
+import { splitMuxedAddress } from "./muxed";
+import {
+  decodePreconditions,
+  decodeSignatures,
+  getResourceUsage,
+} from "./xdr";
 
 /** Stub one Horizon response, then import the module fresh so it reads the stub. */
 function horizonReturns(body: unknown) {
@@ -160,5 +166,81 @@ describe("Soroban resource footprint", () => {
     const usage = getResourceUsage(showcaseEnvelope);
     expect(usage?.inclusionFeeStroops).toBeUndefined();
     expect(usage?.footprint).toHaveLength(3);
+  });
+});
+
+describe("muxed accounts", () => {
+  it("maps muxed source and fee accounts next to the base accounts", async () => {
+    const muxedSource = MuxedAccount.fromAddress(source, "42").address();
+    const muxedFee = MuxedAccount.fromAddress(feeSource, "7").address();
+    horizonReturns({
+      ...feeBumpTransaction,
+      source_account_muxed: muxedSource,
+      fee_account_muxed: muxedFee,
+    });
+    const { getTransaction } = await import("./horizon");
+    const tx = await getTransaction(outerHash);
+
+    expect(tx.sourceAccount).toBe(source);
+    expect(tx.sourceAccountMuxed).toBe(muxedSource);
+    expect(tx.feeAccountMuxed).toBe(muxedFee);
+    expect(splitMuxedAddress(muxedSource)).toEqual({ account: source, id: "42" });
+  });
+});
+
+describe("preconditions and signatures", () => {
+  const sig = (n: number) =>
+    new xdr.DecoratedSignature({
+      hint: Buffer.alloc(4, n),
+      signature: Buffer.alloc(64, n),
+    });
+
+  function envelopeWith(
+    cond: xdr.Preconditions,
+    signatures: xdr.DecoratedSignature[]
+  ) {
+    const tx = new xdr.Transaction({
+      sourceAccount: xdr.MuxedAccount.keyTypeEd25519(
+        StrKey.decodeEd25519PublicKey(source)
+      ),
+      fee: 100,
+      seqNum: xdr.Int64.fromString("1"),
+      cond,
+      memo: xdr.Memo.memoNone(),
+      operations: [],
+      ext: new xdr.TransactionExt(0),
+    });
+    return xdr.TransactionEnvelope.envelopeTypeTx(
+      new xdr.TransactionV1Envelope({ tx, signatures })
+    );
+  }
+
+  it("decodes the time bounds of a transaction", () => {
+    const cond = xdr.Preconditions.precondTime(
+      new xdr.TimeBounds({
+        minTime: xdr.Uint64.fromString("1700000000"),
+        maxTime: xdr.Uint64.fromString("1700003600"),
+      })
+    );
+    expect(decodePreconditions(envelopeWith(cond, []))?.timeBounds).toEqual({
+      minTime: "1700000000",
+      maxTime: "1700003600",
+    });
+  });
+
+  it("returns no preconditions for a transaction that states none", () => {
+    const envelope = envelopeWith(xdr.Preconditions.precondNone(), []);
+    expect(decodePreconditions(envelope)).toBeNull();
+  });
+
+  it("lists the hint of every signature on the envelope", () => {
+    const envelope = envelopeWith(xdr.Preconditions.precondNone(), [
+      sig(1),
+      sig(2),
+    ]);
+    expect(decodeSignatures(envelope)?.outer).toEqual([
+      "01010101",
+      "02020202",
+    ]);
   });
 });
