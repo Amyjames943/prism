@@ -33,7 +33,7 @@ When a developer deploys a Soroban contract, they need to inspect its storage st
 ### Ledger & Network
 
 - Auto-refreshing ledger overview (polls every 6 seconds — no streaming connection)
-- Network statistics (TPS, ledger close time, active contracts)
+- Network statistics (TPS, ledger close time)
 - Search by transaction hash, contract ID, account address, or ledger sequence
 
 ### Developer Tools
