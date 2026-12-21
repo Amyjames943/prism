@@ -12,23 +12,24 @@ import type { Metadata } from "next";
 export const dynamic = "force-dynamic";
 
 interface Props {
-  params: { id: string };
+  params: Promise<{ id: string }>;
   /** `muxed` carries the muxed ID when the page was reached from an M… address. */
-  searchParams?: { muxed?: string };
+  searchParams?: Promise<{ muxed?: string }>;
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const title = `Account ${shortHash(params.id, 6)}`;
+  const { id } = await params;
+  const title = `Account ${shortHash(id, 6)}`;
   // Only a valid address is worth a Horizon request; anything else 404s in the page.
-  if (!isAccountId(params.id)) {
-    return { title, description: `Stellar account ${params.id}.` };
+  if (!isAccountId(id)) {
+    return { title, description: `Stellar account ${id}.` };
   }
   try {
-    const account = await getAccount(params.id);
+    const account = await getAccount(id);
     const xlm = account.balances.find((b) => b.assetType === "native");
     const description = xlm
-      ? `Stellar account ${params.id} — ${xlm.balance} XLM, ${account.subentryCount} subentries, ${account.signerCount} signers.`
-      : `Stellar account ${params.id} — ${account.subentryCount} subentries, ${account.signerCount} signers.`;
+      ? `Stellar account ${id} — ${xlm.balance} XLM, ${account.subentryCount} subentries, ${account.signerCount} signers.`
+      : `Stellar account ${id} — ${account.subentryCount} subentries, ${account.signerCount} signers.`;
     return {
       title,
       description,
@@ -37,29 +38,31 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   } catch {
     return {
       title,
-      description: `Stellar account ${params.id}.`,
+      description: `Stellar account ${id}.`,
     };
   }
 }
 
 
 export default async function AccountPage({ params, searchParams }: Props) {
+  const { id } = await params;
+  const searchParamsData = searchParams ? await searchParams : {};
   // A muxed address shows the base account, with its ID carried in the query.
-  const muxed = splitMuxedAddress(params.id);
+  const muxed = splitMuxedAddress(id);
   if (muxed) redirect(`/account/${muxed.account}?muxed=${muxed.id}`);
   // Anything that isn't a valid address is not found, and never reaches Horizon.
-  if (!isAccountId(params.id)) notFound();
+  if (!isAccountId(id)) notFound();
 
-  const muxedId = /^\d+$/.test(searchParams?.muxed ?? "")
-    ? searchParams?.muxed
+  const muxedId = /^\d+$/.test(searchParamsData?.muxed ?? "")
+    ? searchParamsData?.muxed
     : undefined;
 
   let account;
   let deployedContracts;
   try {
     [account, deployedContracts] = await Promise.all([
-      getAccount(params.id),
-      getIndexedContractsByCreator(params.id),
+      getAccount(id),
+      getIndexedContractsByCreator(id),
     ]);
   } catch (err) {
     if (isNotFound(err)) notFound();
@@ -83,7 +86,7 @@ export default async function AccountPage({ params, searchParams }: Props) {
         <CopyButton value={params.id} what="account address" />
       </div>
 
-      <div className="rounded-xl border border-prism-border bg-prism-surface p-6 space-y-4 mb-8">
+      <dl className="rounded-xl border border-prism-border bg-prism-surface p-6 grid grid-cols-2 gap-4 auto-rows-max mb-8">
         {muxedId && <DetailRow label="Muxed ID" value={muxedId} mono />}
         <DetailRow label="Sequence" value={account.sequence} mono />
         <DetailRow label="Subentries" value={String(account.subentryCount)} />
@@ -119,7 +122,7 @@ export default async function AccountPage({ params, searchParams }: Props) {
             value={String(account.numSponsored)}
           />
         )}
-      </div>
+      </dl>
 
       {account.signers && account.signers.length > 0 && (
         <>
@@ -254,3 +257,4 @@ export default async function AccountPage({ params, searchParams }: Props) {
     </div>
   );
 }
+

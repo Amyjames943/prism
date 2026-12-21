@@ -13,6 +13,8 @@ export interface DecodedInvocation {
   contractId: string;
   functionName: string;
   args: unknown;
+  opIndex: number;
+  applicationOrder?: number;
 }
 
 function unwrapTx(envelope: xdr.TransactionEnvelope) {
@@ -23,23 +25,30 @@ function unwrapTx(envelope: xdr.TransactionEnvelope) {
 
 export function decodeInvocation(
   envelope: xdr.TransactionEnvelope
-): DecodedInvocation | null {
+): DecodedInvocation[] {
+  const invocations: DecodedInvocation[] = [];
   try {
     const tx = unwrapTx(envelope);
-    for (const op of tx.operations()) {
-      if (op.body().switch().name !== "invokeHostFunction") continue;
-      const hostFn = op.body().invokeHostFunctionOp().hostFunction();
-      if (hostFn.switch().name !== "hostFunctionTypeInvokeContract") continue;
-      const invoke = hostFn.invokeContract();
-      return {
-        contractId: Address.fromScAddress(invoke.contractAddress()).toString(),
-        functionName: invoke.functionName().toString(),
-        args: invoke.args().map(scValToDisplay),
-      };
+    for (let opIndex = 0; opIndex < tx.operations().length; opIndex++) {
+      try {
+        const op = tx.operations()[opIndex];
+        if (op.body().switch().name !== "invokeHostFunction") continue;
+        const hostFn = op.body().invokeHostFunctionOp().hostFunction();
+        if (hostFn.switch().name !== "hostFunctionTypeInvokeContract") continue;
+        const invoke = hostFn.invokeContract();
+        invocations.push({
+          contractId: Address.fromScAddress(invoke.contractAddress()).toString(),
+          functionName: invoke.functionName().toString(),
+          args: invoke.args().map(scValToDisplay),
+          opIndex,
+        });
+      } catch (err) {
+        console.warn(`Failed to decode operation at index ${opIndex}:`, err);
+      }
     }
-    return null;
+    return invocations;
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -102,8 +111,9 @@ export interface DecodedStorageChange {
   keyDisplay: string;
   keyXdr: string;
   valueDisplay: string | null;
-  changeType: "created" | "updated" | "removed" | "state";
+  changeType: "created" | "updated" | "removed" | "state" | "restored";
   keyHash?: string;
+  opIndex: number;
 }
 
 /**
@@ -131,6 +141,7 @@ function contractDataKeyHash(cd: {
 export interface DecodedTtlChange {
   keyHash: string;
   liveUntilLedger: number | null;
+  changeType?: "created" | "updated" | "removed" | "restored";
 }
 
 /** TTL ledger entries carry the hash of their corresponding contract-data key. */
@@ -150,6 +161,7 @@ export function extractTtlChanges(
           changes.push({
             keyHash: Buffer.from(key.ttl().keyHash()).toString("hex"),
             liveUntilLedger: null,
+            changeType: "removed",
           });
         }
         continue;
@@ -159,12 +171,21 @@ export function extractTtlChanges(
           ? change.created()
           : kind === "ledgerEntryUpdated"
             ? change.updated()
-            : null;
+            : kind === "ledgerEntryRestored"
+              ? change.restored()
+              : null;
       if (!entry || entry.data().switch().name !== "ttl") continue;
       const ttl = entry.data().ttl();
+      const changeType =
+        kind === "ledgerEntryCreated"
+          ? "created"
+          : kind === "ledgerEntryUpdated"
+            ? "updated"
+            : "restored";
       changes.push({
         keyHash: Buffer.from(ttl.keyHash()).toString("hex"),
         liveUntilLedger: ttl.liveUntilLedgerSeq(),
+        changeType,
       });
     }
   }
@@ -180,8 +201,26 @@ export function extractStorageChanges(
   if (!v) return [];
 
   const out: DecodedStorageChange[] = [];
-  for (const opMeta of v.operations()) {
-    for (const change of opMeta.changes()) {
+  for (let opIndex = 0; opIndex < v.operations().length; opIndex++) {
+    const opMeta = v.operations()[opIndex];
+    const changes = opMeta.changes();
+
+    // Build a map of instance state entries for quick lookup
+    const instanceStateMap = new Map<string, xdr.ContractDataEntry>();
+    for (const change of changes) {
+      const kind = change.switch().name;
+      if (kind !== "ledgerEntryState") continue;
+      const entry = change.state();
+      const data = entry.data();
+      if (data.switch().name !== "contractData") continue;
+      const cd = data.contractData();
+      if (cd.key().switch().name === "scvLedgerKeyContractInstance") {
+        const contractId = Address.fromScAddress(cd.contract()).toString();
+        instanceStateMap.set(contractId, cd);
+      }
+    }
+
+    for (const change of changes) {
       const kind = change.switch().name;
       if (kind === "ledgerEntryRemoved") {
         const key = change.removed();
@@ -195,6 +234,7 @@ export function extractStorageChanges(
           valueDisplay: null,
           changeType: "removed",
           keyHash: contractDataKeyHash(cd),
+          opIndex,
         });
         continue;
       }
@@ -206,7 +246,9 @@ export function extractStorageChanges(
             ? change.updated()
             : kind === "ledgerEntryState"
               ? change.state()
-              : null;
+              : kind === "ledgerEntryRestored"
+                ? change.restored()
+                : null;
       if (!entry) continue;
 
       const data = entry.data();
@@ -219,12 +261,15 @@ export function extractStorageChanges(
           ? "created"
           : kind === "ledgerEntryUpdated"
             ? "updated"
-            : "state";
+            : kind === "ledgerEntryRestored"
+              ? "restored"
+              : "state";
       const contractId = Address.fromScAddress(cd.contract()).toString();
 
       if (isInstanceKey) {
+        const preImage = kind === "ledgerEntryUpdated" ? instanceStateMap.get(contractId)?.val() : undefined;
         out.push(
-          ...expandInstanceEntry(contractId, cd.val(), changeType).map(
+          ...expandInstanceEntry(contractId, cd.val(), changeType, opIndex, preImage).map(
             (row) => ({
               ...row,
               keyHash: contractDataKeyHash(cd),
@@ -242,6 +287,7 @@ export function extractStorageChanges(
         valueDisplay: scValToDisplay(cd.val()),
         changeType,
         keyHash: contractDataKeyHash(cd),
+        opIndex,
       });
     }
   }
@@ -253,11 +299,16 @@ export function extractStorageChanges(
  * (executable + an instance-storage map), not plain data — unpack it into
  * one row for the WASM hash (tracks upgrades) plus one row per instance
  * storage entry, rather than dumping the struct as an opaque blob.
+ *
+ * When an updated entry is compared with its pre-image (state), emit
+ * "removed" rows for keys that disappeared.
  */
 function expandInstanceEntry(
   contractId: string,
   val: xdr.ScVal,
-  changeType: DecodedStorageChange["changeType"]
+  changeType: DecodedStorageChange["changeType"],
+  opIndex: number,
+  preImage?: xdr.ScVal
 ): DecodedStorageChange[] {
   if (val.switch().name !== "scvContractInstance") return [];
   const instance = val.instance();
@@ -272,8 +323,16 @@ function expandInstanceEntry(
       keyXdr: "__wasm_hash__",
       valueDisplay: executable.wasmHash().toString("hex"),
       changeType,
+      opIndex,
     });
   }
+
+  const currentKeys = new Map(
+    (instance.storage() ?? []).map((entry) => [
+      scValToXdr(entry.key()),
+      entry,
+    ])
+  );
 
   for (const entry of instance.storage() ?? []) {
     out.push({
@@ -283,7 +342,33 @@ function expandInstanceEntry(
       keyXdr: scValToXdr(entry.key()),
       valueDisplay: scValToDisplay(entry.val()),
       changeType,
+      opIndex,
     });
+  }
+
+  if (preImage && preImage.switch().name === "scvContractInstance" && changeType === "updated") {
+    const oldInstance = preImage.instance();
+    const oldKeys = new Map(
+      (oldInstance.storage() ?? []).map((entry) => [
+        scValToXdr(entry.key()),
+        entry,
+      ])
+    );
+
+    for (const [oldKeyXdr] of oldKeys) {
+      if (!currentKeys.has(oldKeyXdr)) {
+        const oldEntry = oldKeys.get(oldKeyXdr)!;
+        out.push({
+          contractId,
+          durability: "instance",
+          keyDisplay: scValToDisplay(oldEntry.key()),
+          keyXdr: oldKeyXdr,
+          valueDisplay: null,
+          changeType: "removed",
+          opIndex,
+        });
+      }
+    }
   }
 
   return out;
@@ -295,6 +380,9 @@ export interface DecodedEvent {
   type: string;
   topic: string[];
   value: string;
+  opIndex?: number;
+  eventIndex?: number;
+  applicationOrder?: number;
 }
 
 /**
@@ -353,6 +441,8 @@ function decodeEvent(
       type: event.type().name,
       topic: body.topics().map(scValToDisplay),
       value: scValToDisplay(body.data()),
+      opIndex,
+      eventIndex,
     },
   ];
 }

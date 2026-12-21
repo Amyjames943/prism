@@ -94,16 +94,33 @@ export function extractSacAssetDetails(
     : undefined;
 }
 
+export type ContractInfoResult =
+  | { status: "found"; info: ContractInfo }
+  | { status: "missing" }
+  | { status: "unavailable" };
+
 async function fetchContractInfo(
   contractId: string
-): Promise<ContractInfo | null> {
+): Promise<ContractInfoResult> {
+  let key: xdr.LedgerKey;
+  try {
+    key = new Contract(contractId).getFootprint();
+  } catch {
+    return { status: "missing" };
+  }
+
+  let entry: rpc.Api.LedgerEntryResult | undefined;
+  try {
+    ({
+      entries: [entry],
+    } = await server().getLedgerEntries(key));
+  } catch {
+    return { status: "unavailable" };
+  }
+  if (!entry?.val) return { status: "missing" };
+
   let info: ContractInfo;
   try {
-    const entry = await server().getContractData(
-      contractId,
-      xdr.ScVal.scvLedgerKeyContractInstance(),
-      rpc.Durability.Persistent
-    );
     const instance = entry.val.contractData().val().instance();
     const executable = instance.executable();
     const isWasm = executable.switch().name === "contractExecutableWasm";
@@ -128,24 +145,29 @@ async function fetchContractInfo(
       assetDetails,
     };
   } catch {
-    return null;
+    return { status: "unavailable" };
   }
 
-  const indexed = await getIndexedContract(contractId);
-  return {
-    ...info,
-    creator: indexed?.creator,
-    deploymentLedger: indexed?.deploymentLedger,
-  };
+  try {
+    const indexed = await getIndexedContract(contractId);
+    return {
+      ...info,
+      creator: indexed?.creator,
+      deploymentLedger: indexed?.deploymentLedger,
+    };
+  } catch (err) {
+    console.error("Failed to retrieve indexed contract info:", err);
+    return info;
+  }
 }
 
 /**
  * Request-scoped, memoised contract lookup. Multiple callers within the same
- * server request share a single RPC getContractData call and DB query.
+ * server request share a single RPC getLedgerEntries call and DB query.
  */
 export const getContractInfo: (
   contractId: string
-) => Promise<ContractInfo | null> = cache(fetchContractInfo);
+) => Promise<ContractInfoResult> = cache(fetchContractInfo);
 
 /**
  * A storage key's type. Any Soroban spec type string is accepted — including
@@ -271,10 +293,14 @@ export async function getContractWasmInfo(
   try {
     // Read the WASM hash from the contract instance entry first so we can
     // serve a cache hit without downloading the bytecode at all.
-    const info =
-      providedInfo === undefined
-        ? await getContractInfo(contractId)
-        : providedInfo;
+    let info: ContractInfo | null;
+    if (providedInfo === undefined) {
+      const result = await getContractInfo(contractId);
+      if (result.status !== "found") return null;
+      info = result.info;
+    } else {
+      info = providedInfo;
+    }
     if (info?.wasmHash && wasmAbiCache.has(info.wasmHash)) {
       return wasmAbiCache.get(info.wasmHash)!;
     }
@@ -307,18 +333,6 @@ export function _clearWasmAbiCacheForTesting(): void {
   wasmAbiCache.clear();
 }
 
-/**
- * Fetch recent events emitted by a contract. Uses the indexer's full
- * (forward-only, since-launch) history when one is configured
- * (DATABASE_URL set); otherwise falls back to the RPC node's retention
- * window (public nodes typically retain ~24h) — not full history.
- */
-export async function getContractEvents(
-  contractId: string,
-  limit = EVENT_PAGE_SIZE
-): Promise<ContractEvent[]> {
-  return (await getContractEventsPage(contractId, { limit })).items;
-}
 
 export interface ContractEventsPage extends HistoryPage<ContractEvent> {
   /**
@@ -367,6 +381,33 @@ interface RpcEventsResult {
   error: string | null;
 }
 
+const RPC_HEALTH_CACHE_MS = 30_000;
+let rpcOldestLedgerCache:
+  { oldestLedger: number; expiresAt: number } | undefined;
+
+async function rpcOldestLedger(s: rpc.Server): Promise<number | null> {
+  const now = Date.now();
+  if (rpcOldestLedgerCache && rpcOldestLedgerCache.expiresAt > now) {
+    return rpcOldestLedgerCache.oldestLedger;
+  }
+  try {
+    const health = await s.getHealth();
+    if (!Number.isFinite(health.oldestLedger)) return null;
+    rpcOldestLedgerCache = {
+      oldestLedger: health.oldestLedger,
+      expiresAt: now + RPC_HEALTH_CACHE_MS,
+    };
+    return health.oldestLedger;
+  } catch {
+    return null;
+  }
+}
+
+/** Exported for testing only — clears the cached RPC retention window. */
+export function _clearRpcHealthCacheForTesting(): void {
+  rpcOldestLedgerCache = undefined;
+}
+
 async function getContractEventsFromRpc(
   contractId: string,
   limit: number
@@ -375,12 +416,30 @@ async function getContractEventsFromRpc(
     const s = server();
     const latest = await s.getLatestLedger();
     const startLedger = Math.max(1, latest.sequence - 17280);
-    const res = await s.getEvents({
-      startLedger,
-      filters: [{ type: "contract", contractIds: [contractId] }],
-      limit,
-    });
-    const items = res.events
+    
+    let events: rpc.Api.EventResponse[] = [];
+    let currentStart = startLedger;
+    let cursor: string | undefined;
+
+    while (events.length < limit) {
+      const res = await s.getEvents({
+        startLedger: currentStart,
+        filters: [{ type: "contract", contractIds: [contractId] }],
+        limit: 200,
+        cursor,
+      });
+
+      if (res.events.length === 0) break;
+      
+      events = res.events;
+      
+      if (!res.latestLedger || res.events.length < 200) break;
+      
+      cursor = res.events[res.events.length - 1].pagingToken;
+    }
+
+    const items = events
+      .slice(-limit)
       .map((e) => ({
         id: e.id,
         contractId,
@@ -403,15 +462,8 @@ async function getContractEventsFromRpc(
   }
 }
 
-export async function getInvocationHistory(
-  contractId: string,
-  limit = INVOCATION_PAGE_SIZE
-): Promise<InvocationHistoryItem[]> {
-  return (await getInvocationHistoryPage(contractId, { limit })).items;
-}
 
-export interface InvocationHistoryPage
-  extends HistoryPage<InvocationHistoryItem> {
+export interface InvocationHistoryPage extends HistoryPage<InvocationHistoryItem> {
   /**
    * Human-readable reason the RPC lookup failed, or null on success. Kept
    * separate from `items`, as for ContractEventsPage, so an RPC outage is not
@@ -500,8 +552,12 @@ async function getInvocationHistoryFromRpc(
 export async function getInvocationReturnValue(
   txHash: string
 ): Promise<string | null> {
-  const indexed = await getIndexedInvocationReturnValue(txHash);
-  if (indexed !== null) return indexed;
+  try {
+    const indexed = await getIndexedInvocationReturnValue(txHash);
+    if (indexed !== null) return indexed;
+  } catch (err) {
+    console.error("Failed to retrieve indexed invocation return value:", err);
+  }
 
   try {
     const res = await server().getTransaction(txHash);
@@ -555,18 +611,22 @@ export function contractEventsFromRpc(
 export async function getTransactionEvents(
   txHash: string
 ): Promise<ContractEvent[]> {
-  const indexed = await getIndexedTransactionEvents(txHash);
-  if (indexed !== null) {
-    return indexed.map((e) => ({
-      id: e.eventId,
-      contractId: e.contractId,
-      type: e.type,
-      topic: e.topic,
-      value: e.value,
-      txHash: e.txHash,
-      ledger: e.ledger,
-      timestamp: e.createdAt,
-    }));
+  try {
+    const indexed = await getIndexedTransactionEvents(txHash);
+    if (indexed !== null) {
+      return indexed.map((e) => ({
+        id: e.eventId,
+        contractId: e.contractId,
+        type: e.type,
+        topic: e.topic,
+        value: e.value,
+        txHash: e.txHash,
+        ledger: e.ledger,
+        timestamp: e.createdAt,
+      }));
+    }
+  } catch (err) {
+    console.error("Failed to retrieve indexed transaction events:", err);
   }
 
   try {
@@ -634,12 +694,30 @@ export async function getRecentNetworkActivity(
   try {
     const s = server();
     const latest = await s.getLatestLedger();
-    const res = await s.getEvents({
-      startLedger: Math.max(1, latest.sequence - 100),
-      filters: [{ type: "contract" }],
-      limit,
-    });
-    return res.events
+    
+    let events: rpc.Api.EventResponse[] = [];
+    let currentStart = Math.max(1, latest.sequence - 100);
+    let cursor: string | undefined;
+
+    while (events.length < limit) {
+      const res = await s.getEvents({
+        startLedger: currentStart,
+        filters: [{ type: "contract" }],
+        limit: 200,
+        cursor,
+      });
+
+      if (res.events.length === 0) break;
+      
+      events = res.events;
+      
+      if (!res.latestLedger || res.events.length < 200) break;
+      
+      cursor = res.events[res.events.length - 1].pagingToken;
+    }
+
+    return events
+      .slice(-limit)
       .map((e) => ({
         contractId: e.contractId?.toString() ?? "",
         topic: e.topic[0] ? scValToDisplay(e.topic[0]) : "event",

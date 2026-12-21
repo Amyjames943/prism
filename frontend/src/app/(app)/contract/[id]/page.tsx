@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import {
   getContractInfo,
   getContractWasmInfo,
@@ -25,16 +26,17 @@ import { EVENT_PAGE_SIZE, INVOCATION_PAGE_SIZE } from "@/lib/contract-lists";
 export const dynamic = "force-dynamic";
 
 interface Props {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const contractId = params.id;
-  const info = await getContractInfo(contractId);
-  const title = `Contract ${contractId}`;
+  const { id } = await params;
+  const result = await getContractInfo(id);
+  const info = result.status === "found" ? result.info : null;
+  const title = `Contract ${id}`;
   const description = info
-    ? `Contract ${contractId} on Stellar Soroban — executable: ${info.executable}.`
-    : `Contract ${contractId} on Stellar Soroban.`;
+    ? `Contract ${id} on Stellar Soroban — executable: ${info.executable}.`
+    : `Contract ${id} on Stellar Soroban.`;
   return {
     title,
     description,
@@ -44,8 +46,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function ContractPage({ params }: Props) {
-  const contractId = params.id;
-  const info = await getContractInfo(contractId);
+  const { id } = await params;
+  const contractId = id;
+  const contractResult = await getContractInfo(contractId);
+  if (contractResult.status === "missing") notFound();
+  const info = contractResult.status === "found" ? contractResult.info : null;
+  const lookupUnavailable = contractResult.status === "unavailable";
   const [
     wasm,
     eventsPage,
@@ -83,7 +89,11 @@ export default async function ContractPage({ params }: Props) {
       <div className="grid grid-cols-1 gap-8">
         <section>
           <h2 className="text-lg font-semibold mb-3">Overview</h2>
-          <ContractOverview info={info} wasm={wasm} />
+          <ContractOverview
+            info={info}
+            wasm={wasm}
+            lookupUnavailable={lookupUnavailable}
+          />
         </section>
 
         {wasm && wasm.functions.length > 0 && (

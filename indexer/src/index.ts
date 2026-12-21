@@ -5,7 +5,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { createServer, type Server } from "node:http";
 import { pathToFileURL } from "node:url";
-import { Registry, Counter, Gauge, collectDefaultMetrics } from "prom-client";
+import { Registry, Counter, Gauge, collectDefaultMetrics } from "@prometheus-io/client";
 import { prisma, findCursor, seedCursor, setCursor, type Db } from "./db.js";
 import {
   decodeContractCreation,
@@ -48,6 +48,10 @@ const STORAGE_HISTORY_RETENTION_LEDGERS =
   process.env.STORAGE_HISTORY_RETENTION_LEDGERS === undefined
     ? null
     : requirePositiveInt("STORAGE_HISTORY_RETENTION_LEDGERS", 1);
+const STORAGE_PRUNE_INTERVAL_MS = requirePositiveInt(
+  "STORAGE_PRUNE_INTERVAL_MS",
+  300_000
+); // 5 minutes default
 const HEALTH_PORT = requirePositiveInt("HEALTH_PORT", 8080);
 const MAX_LEDGER_LAG = requirePositiveInt("HEALTH_MAX_LEDGER_LAG", 60);
 const BACKOFF_BASE_MS = 1_000;
@@ -207,35 +211,57 @@ function sourceAccountOf(envelope: xdr.TransactionEnvelope): string {
   }
 }
 
+async function withRetry<T>(
+  operation: () => Promise<T>,
+  maxRetries: number = 3
+): Promise<T> {
+  let lastError: Error | undefined;
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      return await operation();
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      if (attempt < maxRetries - 1) {
+        const delayMs = backoffDelay(attempt + 1);
+        await sleep(delayMs);
+      }
+    }
+  }
+  throw lastError;
+}
+
 export async function processTransaction(
   tx: rpc.Api.TransactionInfo,
-  db: Db = prisma
+  db: Db = prisma,
+  applicationOrder?: number
 ): Promise<void> {
   const createdAt = new Date(tx.createdAt * 1000);
-  const invocation = decodeInvocation(tx.envelopeXdr);
+  const invocations = decodeInvocation(tx.envelopeXdr);
   const sourceAccount = sourceAccountOf(tx.envelopeXdr);
 
-  if (invocation) {
+  if (invocations.length > 0) {
     // skipDuplicates makes reprocessing a page after a crash-before-cursor-advance safe.
-    const invocationResult = await db.invocation.createMany({
-      data: [
-        {
+    const invocationResult = await withRetry(() =>
+      db.invocation.createMany({
+        data: invocations.map((inv) => ({
           txHash: tx.txHash,
+          opIndex: inv.opIndex,
           ledger: tx.ledger,
+          applicationOrder,
           createdAt,
-          contractId: invocation.contractId,
-          functionName: invocation.functionName,
-          args: invocation.args as object,
+          contractId: inv.contractId,
+          functionName: inv.functionName,
+          args: inv.args as object,
           successful: tx.status === "SUCCESS",
           sourceAccount,
           returnValue:
             tx.status === "SUCCESS"
               ? extractInvocationReturnValue(tx.resultMetaXdr)
               : null,
-        },
-      ],
-      skipDuplicates: true,
-    });
+        })),
+        skipDuplicates: true,
+      })
+    );
     metricRowsWritten.inc({ table: "invocation" }, invocationResult.count);
   }
 
@@ -246,70 +272,82 @@ export async function processTransaction(
       sourceAccount
     );
     if (contract) {
-      const contractResult = await db.contract.createMany({
-        data: [
-          {
-            contractId: contract.contractId,
-            creator: contract.creator,
-            deploymentLedger: tx.ledger,
-            deploymentTxHash: tx.txHash,
-            createdAt,
-          },
-        ],
-        skipDuplicates: true,
-      });
+      const contractResult = await withRetry(() =>
+        db.contract.createMany({
+          data: [
+            {
+              contractId: contract.contractId,
+              creator: contract.creator,
+              deploymentLedger: tx.ledger,
+              deploymentTxHash: tx.txHash,
+              createdAt,
+            },
+          ],
+          skipDuplicates: true,
+        })
+      );
       metricRowsWritten.inc({ table: "contract" }, contractResult.count);
     }
   }
 
   const changes = extractStorageChanges(tx.resultMetaXdr);
   if (changes.length > 0) {
-    const storageResult = await db.storageChange.createMany({
-      skipDuplicates: true,
-      data: changes.map((c) => ({
-        contractId: c.contractId,
-        durability: c.durability,
-        keyDisplay: c.keyDisplay,
-        keyXdr: c.keyXdr,
-        valueDisplay: c.valueDisplay,
-        keyHash: c.keyHash,
-        changeType: c.changeType,
-        ledger: tx.ledger,
-        txHash: tx.txHash,
-        createdAt,
-      })),
-    });
+    const storageResult = await withRetry(() =>
+      db.storageChange.createMany({
+        skipDuplicates: true,
+        data: changes.map((c) => ({
+          contractId: c.contractId,
+          durability: c.durability,
+          keyDisplay: c.keyDisplay,
+          keyXdr: c.keyXdr,
+          valueDisplay: c.valueDisplay,
+          keyHash: c.keyHash,
+          changeType: c.changeType,
+          ledger: tx.ledger,
+          txHash: tx.txHash,
+          opIndex: c.opIndex,
+          createdAt,
+        })),
+      })
+    );
     metricRowsWritten.inc({ table: "storageChange" }, storageResult.count);
   }
 
   const ttlChanges = extractTtlChanges(tx.resultMetaXdr);
   if (ttlChanges.length > 0) {
-    const ttlResult = await db.ttlChange.createMany({
-      skipDuplicates: true,
-      data: ttlChanges.map((change) => ({
-        ...change,
-        ledger: tx.ledger,
-        txHash: tx.txHash,
-      })),
-    });
+    const ttlResult = await withRetry(() =>
+      db.ttlChange.createMany({
+        skipDuplicates: true,
+        data: ttlChanges.map((change) => ({
+          ...change,
+          ledger: tx.ledger,
+          txHash: tx.txHash,
+        })),
+      })
+    );
     metricRowsWritten.inc({ table: "ttlChange" }, ttlResult.count);
   }
 
   const events = extractEvents(tx.resultMetaXdr, tx.txHash);
   if (events.length > 0) {
-    const eventsResult = await db.contractEventRecord.createMany({
-      skipDuplicates: true,
-      data: events.map((e) => ({
-        eventId: e.eventId,
-        contractId: e.contractId,
-        type: e.type,
-        topic: e.topic,
-        value: e.value,
-        txHash: tx.txHash,
-        ledger: tx.ledger,
-        createdAt,
-      })),
-    });
+    const eventsResult = await withRetry(() =>
+      db.contractEventRecord.createMany({
+        skipDuplicates: true,
+        data: events.map((e) => ({
+          eventId: e.eventId,
+          contractId: e.contractId,
+          type: e.type,
+          topic: e.topic,
+          value: e.value,
+          txHash: tx.txHash,
+          ledger: tx.ledger,
+          applicationOrder,
+          opIndex: e.opIndex,
+          eventIndex: e.eventIndex,
+          createdAt,
+        })),
+      })
+    );
     metricRowsWritten.inc({ table: "contractEventRecord" }, eventsResult.count);
   }
 }
@@ -358,19 +396,20 @@ async function fetchPage(
     const oldestMatch = message.match(/oldest ledger:\s*(\d+)/i);
     const latestMatch = message.match(/latest ledger:\s*(\d+)/i);
     if (oldestMatch && Number(oldestMatch[1]) > cursor + 1) {
+      const oldest = Number(oldestMatch[1]);
       console.warn(
-        `[indexer] ledger ${cursor + 1} is before the RPC node's retention window (oldest: ${oldestMatch[1]}) — ` +
-          `skipping ahead to ${latestLedger}. Some history in the gap was missed.`
+        `[indexer] ledger ${cursor + 1} is before the RPC node's retention window (oldest: ${oldest}) — ` +
+          `resuming from ${oldest}. Gap recorded for ${cursor + 1}–${oldest - 1}.`
       );
       return {
         transactions: [],
         progress: {
-          lastLedger: latestLedger,
+          lastLedger: oldest - 1,
           paginationCursor: null,
           gap: {
             fromLedger: cursor + 1,
-            toLedger: latestLedger,
-            reason: `RPC retention: the node's oldest ledger is ${oldestMatch[1]}`,
+            toLedger: oldest - 1,
+            reason: `RPC retention: the node's oldest ledger is ${oldest}`,
           },
         },
       };
@@ -398,12 +437,17 @@ async function fetchPage(
       "RPC returned a full page without advancing its transaction cursor"
     );
   }
+
+  const txLedgers = res.transactions.map((t) => t.ledger);
+  const minLedger = Math.min(...txLedgers);
+  const maxLedger = Math.max(...txLedgers);
+  const hasMorePages = res.transactions.length === PAGE_LIMIT;
+
   return {
     transactions: res.transactions,
     progress: {
-      lastLedger: Math.max(cursor, ...res.transactions.map((t) => t.ledger)),
-      paginationCursor:
-        res.transactions.length === PAGE_LIMIT ? res.cursor : null,
+      lastLedger: hasMorePages ? maxLedger : minLedger - 1,
+      paginationCursor: hasMorePages ? res.cursor : null,
     },
   };
 }
@@ -419,8 +463,8 @@ export async function commitPage(
 ): Promise<void> {
   await client.$transaction(
     async (db) => {
-      for (const tx of transactions) {
-        await processTransaction(tx, db);
+      for (let i = 0; i < transactions.length; i++) {
+        await processTransaction(transactions[i], db, i);
       }
       if (progress.gap) {
         await db.indexerGap.create({ data: progress.gap });
@@ -458,10 +502,49 @@ export async function pruneStorageHistory(
   `;
 }
 
+/** Delete bounded batches of old TTL history, keeping only the latest TTL per key. */
+export async function pruneTtlHistory(
+  currentLedger: number,
+  retentionLedgers: number,
+  db: Pick<typeof prisma, "$executeRaw"> = prisma
+): Promise<number> {
+  const cutoff = Math.max(0, currentLedger - retentionLedgers);
+  if (cutoff === 0) return 0;
+  return db.$executeRaw`
+    WITH candidates AS (
+      SELECT older.id FROM "TtlChange" older
+      WHERE older.ledger < ${cutoff}
+        AND EXISTS (
+          SELECT 1 FROM "TtlChange" newer
+          WHERE newer."keyHash" = older."keyHash"
+            AND (newer.ledger > older.ledger OR
+              (newer.ledger = older.ledger AND newer.id > older.id))
+        )
+      ORDER BY older.ledger, older.id
+      LIMIT 1000
+    )
+    DELETE FROM "TtlChange" WHERE id IN (SELECT id FROM candidates)
+  `;
+}
+
 async function main(): Promise<void> {
   // Validate only at process startup; unit tests import this module without RPC.
   server = new rpc.Server(requireEnv("SOROBAN_RPC_URL"), { timeout: 10_000 });
   const network = await server.getHealth();
+
+  // Check network passphrase matches stored value
+  const networkPassphrase = server.getNetworkPassphrase();
+  const storedPassphrase = await findNetworkPassphrase();
+  if (storedPassphrase && storedPassphrase !== networkPassphrase) {
+    console.error(
+      `[indexer] fatal: network passphrase mismatch. Database was indexed against "${storedPassphrase}" but RPC is on "${networkPassphrase}"`
+    );
+    process.exit(1);
+  }
+  if (!storedPassphrase) {
+    await setNetworkPassphrase(networkPassphrase);
+  }
+
   const existing = await findCursor();
   if (existing && process.env.INDEXER_START_LEDGER) {
     console.warn(
@@ -486,6 +569,7 @@ async function main(): Promise<void> {
   process.once("SIGINT", requestShutdown);
 
   let consecutiveFailures = 0;
+  let lastPruneTime = Date.now();
   while (!stopping) {
     let delayMs = 0;
     try {
@@ -494,6 +578,7 @@ async function main(): Promise<void> {
       if (stopping) break;
 
       let caughtUp = true;
+      let shouldPrune = false;
       if (cursor < latestNow.sequence || paginationCursor) {
         const page = await fetchPage(
           cursor,
@@ -516,14 +601,28 @@ async function main(): Promise<void> {
         if (page.transactions.length > 0) {
           metricLedgersProcessed.inc();
         }
+        shouldPrune = page.transactions.length >= PAGE_LIMIT;
       }
-      if (STORAGE_HISTORY_RETENTION_LEDGERS !== null && !paginationCursor) {
+      const now = Date.now();
+      const shouldPruneByTime = now - lastPruneTime >= STORAGE_PRUNE_INTERVAL_MS;
+      if (
+        STORAGE_HISTORY_RETENTION_LEDGERS !== null &&
+        !paginationCursor &&
+        (shouldPruneByTime || shouldPrune)
+      ) {
         const pruned = await pruneStorageHistory(
           cursor,
           STORAGE_HISTORY_RETENTION_LEDGERS
         );
         if (pruned > 0)
           console.log(`[indexer] pruned ${pruned} old storage history rows`);
+        const prunedTtl = await pruneTtlHistory(
+          cursor,
+          STORAGE_HISTORY_RETENTION_LEDGERS
+        );
+        if (prunedTtl > 0)
+          console.log(`[indexer] pruned ${prunedTtl} old TTL history rows`);
+        lastPruneTime = now;
       }
       consecutiveFailures = 0;
       health.lastPollFailed = false;

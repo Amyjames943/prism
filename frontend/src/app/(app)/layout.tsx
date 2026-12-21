@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { Suspense } from "react";
 import { config } from "@/lib/config";
 import "../globals.css";
 import Navbar from "@/components/Navbar";
@@ -33,10 +35,22 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const nonce = (headers().get("x-nonce") as string) || "";
+
   return (
     <html lang="en">
+      <head>
+        <script
+          nonce={nonce}
+          dangerouslySetInnerHTML={{
+            __html: `window.__nonce = ${JSON.stringify(nonce)};`,
+          }}
+        />
+      </head>
       <body>
-        <ConfigWarning />
+        <Suspense fallback={null}>
+          <ConfigWarning />
+        </Suspense>
         <Navbar />
         <main className="min-h-screen max-w-7xl mx-auto px-4 py-8">
           {children}

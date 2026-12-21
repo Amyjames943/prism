@@ -83,14 +83,6 @@ export function formatMemoDetail(memo: string, memoType?: string) {
   };
 }
 
-/** Format an ISO date string to a human-friendly label */
-export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
-
 /**
  * Format an ISO timestamp as an absolute UTC label. Unlike formatDate, the
  * output doesn't depend on the machine's time zone or locale, so the server
@@ -119,7 +111,3 @@ export function timeAgo(iso: string): string {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
-/** Format a contract ID to a display-friendly form: "CAAAA...ZZZZ" */
-export function formatContractId(id: string): string {
-  return shortHash(id, 8);
-}
