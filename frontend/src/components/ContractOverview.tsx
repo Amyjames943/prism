@@ -1,4 +1,6 @@
+import Link from "next/link";
 import type { ContractInfo, ContractWasmInfo } from "@/types";
+import type { IndexedWasmUpgrade } from "@/lib/indexed-db";
 import { formatNumber } from "@/lib/format";
 import { storageStateLabel } from "@/lib/storage-state";
 import DetailRow from "@/components/DetailRow";
@@ -8,12 +10,16 @@ interface Props {
   info: ContractInfo | null;
   wasm: ContractWasmInfo | null;
   lookupUnavailable?: boolean;
+  contractId?: string;
+  wasmUpgrades?: IndexedWasmUpgrade[];
 }
 
 export default function ContractOverview({
   info,
   wasm,
   lookupUnavailable = false,
+  contractId,
+  wasmUpgrades = [],
 }: Props) {
   if (!info) {
     return (
@@ -73,6 +79,18 @@ export default function ContractOverview({
           label="WASM Size"
           value={`${formatNumber(wasm.size)} bytes`}
         />
+      )}
+      {contractId && info.executable === "wasm" && (
+        <div className="flex justify-between border-b border-prism-border pb-3 last:border-0 last:pb-0 gap-4">
+          <span className="text-prism-muted text-sm shrink-0">WASM Binary</span>
+          <a
+            href={`/api/contract/${contractId}/wasm?format=wasm`}
+            download
+            className="text-sm text-right text-prism-accent hover:underline"
+          >
+            Download .wasm
+          </a>
+        </div>
       )}
       {info.liveUntilLedgerSeq !== undefined && (
         <DetailRow
@@ -162,6 +180,49 @@ export default function ContractOverview({
           />
         )}
       </dl>
+
+      {wasmUpgrades.length > 0 && (
+        <div className="pt-2">
+          <p className="text-prism-muted text-sm mb-2">
+            WASM history ({wasmUpgrades.length})
+          </p>
+          <div className="rounded-lg border border-prism-border overflow-x-auto">
+            <table className="w-full text-xs">
+              <tbody>
+                {wasmUpgrades.map((u, i) => (
+                  <tr
+                    key={`${u.ledger}-${u.txHash}`}
+                    className="border-b border-prism-border last:border-0"
+                  >
+                    <td className="px-3 py-2 text-prism-muted whitespace-nowrap align-top">
+                      {i === 0 ? "Deployed" : "Upgraded"}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-prism-muted break-all">
+                      {u.wasmHash}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <Link
+                        href={`/ledger/${u.ledger}`}
+                        className="text-prism-accent hover:underline"
+                      >
+                        #{formatNumber(u.ledger)}
+                      </Link>
+                    </td>
+                    <td className="px-3 py-2 font-mono">
+                      <Link
+                        href={`/tx/${u.txHash}`}
+                        className="text-prism-accent hover:underline"
+                      >
+                        {u.txHash.slice(0, 10)}…
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {wasm && wasm.functions.length > 0 && (
         <div className="mt-4 pt-4 border-t border-prism-border">

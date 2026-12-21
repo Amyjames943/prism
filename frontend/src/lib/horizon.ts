@@ -567,139 +567,20 @@ export function mapOperation(r: HorizonOperation): OperationRecord {
     case "bump_sequence":
       fields.push({ label: "Bump to", value: String(r.bump_to ?? "") });
       break;
-    case "set_options":
+    case "extend_footprint_ttl":
       fields.push(
-        { label: "Home domain", value: String(r.home_domain ?? "") },
+        { label: "Extend to", value: String(r.extend_to ?? "") },
         {
-          label: "Inflation destination",
-          value: String(r.inflation_dest ?? ""),
-          mono: true,
-        },
-        { label: "Set flags", value: flagList(r.set_flags_s) },
-        { label: "Clear flags", value: flagList(r.clear_flags_s) },
-        { label: "Master weight", value: String(r.master_key_weight ?? "") },
-        {
-          label: "Thresholds (low / med / high)",
-          value: [r.low_threshold, r.med_threshold, r.high_threshold]
-            .filter((v) => v !== undefined)
-            .map(String)
-            .join(" / "),
-        },
-        { label: "Signer", value: String(r.signer_key ?? ""), mono: true },
-        { label: "Signer weight", value: String(r.signer_weight ?? "") }
-      );
-      break;
-    case "manage_data":
-      fields.push(
-        { label: "Name", value: String(r.name ?? "") },
-        { label: "Value", value: decodeManageDataValue(r.value) }
-      );
-      break;
-    case "account_merge":
-      fields.push({
-        label: "Merged into",
-        value: String(r.into ?? ""),
-        mono: true,
-      });
-      break;
-    case "create_claimable_balance":
-      fields.push(
-        {
-          label: "Asset",
-          value: assetLabel(r.asset_type, r.asset_code, r.asset_issuer),
-        },
-        { label: "Amount", value: String(r.amount ?? "") },
-        {
-          label: "Claimants",
-          value: Array.isArray(r.claimants) ? String(r.claimants.length) : "",
+          label: "Entries",
+          value: "Read-only footprint of this transaction",
         }
       );
       break;
-    case "claim_claimable_balance":
+    case "restore_footprint":
       fields.push({
-        label: "Balance ID",
-        value: String(r.balance_id ?? ""),
-        mono: true,
+        label: "Entries",
+        value: "Read-write footprint of this transaction",
       });
-      break;
-    case "liquidity_pool_deposit":
-      fields.push(
-        {
-          label: "Pool ID",
-          value: String(r.liquidity_pool_id ?? ""),
-          mono: true,
-        },
-        { label: "Max reserves", value: reservesLabel(r.reserves_max) },
-        { label: "Reserves deposited", value: reservesLabel(r.reserves_deposited) },
-        { label: "Shares received", value: String(r.shares_received ?? "") }
-      );
-      break;
-    case "liquidity_pool_withdraw":
-      fields.push(
-        {
-          label: "Pool ID",
-          value: String(r.liquidity_pool_id ?? ""),
-          mono: true,
-        },
-        { label: "Shares", value: String(r.amount ?? "") },
-        { label: "Min reserves", value: reservesLabel(r.reserves_min) },
-        { label: "Reserves received", value: reservesLabel(r.reserves_received) }
-      );
-      break;
-    case "set_trust_line_flags":
-      fields.push(
-        { label: "Trustor", value: String(r.trustor ?? ""), mono: true },
-        {
-          label: "Asset",
-          value: assetLabel(r.asset_type, r.asset_code, r.asset_issuer),
-        },
-        { label: "Set flags", value: flagList(r.set_flags_s) },
-        { label: "Clear flags", value: flagList(r.clear_flags_s) }
-      );
-      break;
-    case "clawback":
-      fields.push(
-        { label: "From", value: String(r.from ?? ""), mono: true },
-        {
-          label: "Asset",
-          value: assetLabel(r.asset_type, r.asset_code, r.asset_issuer),
-        },
-        { label: "Amount", value: String(r.amount ?? "") }
-      );
-      break;
-    case "begin_sponsoring_future_reserves":
-      fields.push({
-        label: "Sponsored account",
-        value: String(r.sponsored_id ?? ""),
-        mono: true,
-      });
-      break;
-    case "end_sponsoring_future_reserves":
-      // Carries no fields; the card header already names the operation.
-      break;
-    case "revoke_sponsorship":
-      fields.push(
-        { label: "Account", value: String(r.account_id ?? ""), mono: true },
-        {
-          label: "Claimable balance",
-          value: String(r.claimable_balance_id ?? ""),
-          mono: true,
-        },
-        { label: "Data account", value: String(r.data_account_id ?? ""), mono: true },
-        { label: "Data name", value: String(r.data_name ?? "") },
-        { label: "Offer ID", value: String(r.offer_id ?? "") },
-        {
-          label: "Trustline account",
-          value: String(r.trustline_account_id ?? ""),
-          mono: true,
-        },
-        {
-          label: "Signer account",
-          value: String(r.signer_account_id ?? ""),
-          mono: true,
-        },
-        { label: "Signer key", value: String(r.signer_key ?? ""), mono: true }
-      );
       break;
     default:
       // Unknown operation type: show every scalar field so nothing is hidden.
@@ -728,18 +609,8 @@ export function mapOperation(r: HorizonOperation): OperationRecord {
       "manage_buy_offer",
       "invoke_host_function",
       "bump_sequence",
-      "set_options",
-      "manage_data",
-      "account_merge",
-      "create_claimable_balance",
-      "claim_claimable_balance",
-      "liquidity_pool_deposit",
-      "liquidity_pool_withdraw",
-      "set_trust_line_flags",
-      "clawback",
-      "begin_sponsoring_future_reserves",
-      "end_sponsoring_future_reserves",
-      "revoke_sponsorship",
+      "extend_footprint_ttl",
+      "restore_footprint",
     ].includes(r.type),
   };
 }

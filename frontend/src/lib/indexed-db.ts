@@ -243,6 +243,12 @@ export async function getIndexedEvents(
   };
 }
 
+/**
+ * Key the indexer stores for an instance's WASM hash (see indexer decode.ts).
+ * It is bookkeeping for upgrade tracking, not a contract storage key.
+ */
+export const WASM_HASH_KEY = "__wasm_hash__";
+
 export interface IndexedStorageEntry {
   liveUntilLedger: number | null;
   durability: string;
@@ -278,6 +284,9 @@ export async function getIndexedStorageEntries(
   );
   return rows
     .filter((r) => r.changeType !== "removed")
+    .filter(
+      (r) => !(r.durability === "instance" && r.keyDisplay === WASM_HASH_KEY)
+    )
     .map((r) => ({
       durability: r.durability,
       keyDisplay: r.keyDisplay,
@@ -285,6 +294,56 @@ export async function getIndexedStorageEntries(
       ledger: r.ledger,
       liveUntilLedger: r.liveUntilLedger ?? null,
     }));
+}
+
+export interface IndexedWasmUpgrade {
+  wasmHash: string;
+  ledger: number;
+  txHash: string;
+  createdAt: string;
+}
+
+/**
+ * Keep only the entries where the WASM hash changed, so the first entry is the
+ * deployed code and each later one is an upgrade. The indexer writes the
+ * instance row on every instance update, so unchanged hashes repeat. Input
+ * must be in ledger order.
+ */
+export function collapseWasmHashChanges<T extends { wasmHash: string }>(
+  changes: T[]
+): T[] {
+  const out: T[] = [];
+  for (const change of changes) {
+    if (out.length === 0 || out[out.length - 1].wasmHash !== change.wasmHash) {
+      out.push(change);
+    }
+  }
+  return out;
+}
+
+/** Every WASM hash the contract's instance has had since the indexer started, oldest first. */
+export async function getIndexedWasmUpgrades(
+  contractId: string
+): Promise<IndexedWasmUpgrade[]> {
+  if (!isIndexerConfigured()) return [];
+  const { rows } = await getPool().query(
+    `SELECT "valueDisplay", ledger, "txHash", "createdAt"
+     FROM "StorageChange"
+     WHERE "contractId" = $1
+       AND durability = 'instance'
+       AND "keyDisplay" = $2
+       AND "changeType" IN ('created', 'updated')
+     ORDER BY ledger, "opIndex", id`,
+    [contractId, WASM_HASH_KEY]
+  );
+  return collapseWasmHashChanges(
+    rows.map((r) => ({
+      wasmHash: r.valueDisplay,
+      ledger: r.ledger,
+      txHash: r.txHash,
+      createdAt: r.createdAt.toISOString(),
+    }))
+  );
 }
 
 export interface IndexedGap {
