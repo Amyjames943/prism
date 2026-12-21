@@ -534,6 +534,21 @@ function mapOperation(r: HorizonOperation): OperationRecord {
     case "bump_sequence":
       fields.push({ label: "Bump to", value: String(r.bump_to ?? "") });
       break;
+    case "extend_footprint_ttl":
+      fields.push(
+        { label: "Extend to", value: String(r.extend_to ?? "") },
+        {
+          label: "Entries",
+          value: "Read-only footprint of this transaction",
+        }
+      );
+      break;
+    case "restore_footprint":
+      fields.push({
+        label: "Entries",
+        value: "Read-write footprint of this transaction",
+      });
+      break;
     default:
       // Unknown operation type: show every scalar field so nothing is hidden.
       for (const [key, value] of Object.entries(r)) {
@@ -561,6 +576,8 @@ function mapOperation(r: HorizonOperation): OperationRecord {
       "manage_buy_offer",
       "invoke_host_function",
       "bump_sequence",
+      "extend_footprint_ttl",
+      "restore_footprint",
     ].includes(r.type),
   };
 }
