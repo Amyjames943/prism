@@ -17,6 +17,14 @@ model IndexerCursor {
   updatedAt        DateTime @updatedAt
 }
 
+// Singleton row (id always 1) tracking the network passphrase the indexer
+// was started against, to detect configuration mismatches.
+model IndexerNetwork {
+  id               Int      @id @default(1)
+  networkPassphrase String
+  createdAt        DateTime @default(now())
+}
+
 // A ledger range the live indexer skipped without indexing, and why. Gaps
 // apply to every contract, so they are not keyed by contract.
 model IndexerGap {
