@@ -99,6 +99,21 @@ export type ContractInfoResult =
   | { status: "missing" }
   | { status: "unavailable" };
 
+/** Read a WASM code entry by hash. Returns null when RPC has no such entry or cannot answer. */
+async function fetchCodeEntry(
+  wasmHashHex: string
+): Promise<rpc.Api.LedgerEntryResult | null> {
+  try {
+    const key = xdr.LedgerKey.contractCode(
+      new xdr.LedgerKeyContractCode({ hash: Buffer.from(wasmHashHex, "hex") })
+    );
+    const { entries } = await server().getLedgerEntries(key);
+    return entries[0]?.val ? entries[0] : null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchContractInfo(
   contractId: string
 ): Promise<ContractInfoResult> {
@@ -146,6 +161,28 @@ async function fetchContractInfo(
     };
   } catch {
     return { status: "unavailable" };
+  }
+
+  // The instance and the WASM code entry each have their own TTL. Read the code
+  // entry in a second call, because its key needs the hash from the instance.
+  const [latest, codeEntry] = await Promise.all([
+    latestLedgerSeq(),
+    info.wasmHash ? fetchCodeEntry(info.wasmHash) : Promise.resolve(null),
+  ]);
+  if (latest !== null) {
+    info.instanceState = classifyStorageEntry(
+      "persistent",
+      info.liveUntilLedgerSeq,
+      latest
+    );
+    if (codeEntry) {
+      info.codeLiveUntilLedgerSeq = codeEntry.liveUntilLedgerSeq;
+      info.codeState = classifyStorageEntry(
+        "persistent",
+        codeEntry.liveUntilLedgerSeq,
+        latest
+      );
+    }
   }
 
   try {
@@ -505,6 +542,7 @@ export async function getInvocationHistoryPage(
         functionName: i.functionName,
         args: Array.isArray(i.args) ? i.args.map((a) => String(a)) : undefined,
         successful: i.successful,
+        caller: i.sourceAccount || undefined,
       })),
       nextCursor: indexed.nextCursor,
       error: null,
