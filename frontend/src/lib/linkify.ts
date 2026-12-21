@@ -1,5 +1,6 @@
 import { createElement, type ReactNode } from "react";
 import Link from "next/link";
+import { splitMuxedAddress } from "./muxed";
 
 /** Turn any StrKey addresses in a display string into links to their record. */
 export function linkifyAddresses(text: string): ReactNode {
@@ -13,13 +14,12 @@ export function linkifyAddresses(text: string): ReactNode {
       parts.push(text.substring(lastIndex, match.index));
     }
     const address = match[1];
-    const isContract = address.startsWith("C");
     parts.push(
       createElement(
         Link,
         {
           key: match.index,
-          href: isContract ? `/contract/${address}` : `/account/${address}`,
+          href: addressHref(address),
           className: "text-prism-accent hover:underline",
         },
         address
@@ -33,4 +33,14 @@ export function linkifyAddresses(text: string): ReactNode {
   }
 
   return parts.length > 0 ? parts : text;
+}
+
+/**
+ * The record page for a StrKey: a contract, or an account. A muxed M… address
+ * links to its base account, since that is the record the ledger keeps.
+ */
+export function addressHref(address: string): string {
+  if (address.startsWith("C")) return `/contract/${address}`;
+  const base = splitMuxedAddress(address)?.account ?? address;
+  return `/account/${base}`;
 }
