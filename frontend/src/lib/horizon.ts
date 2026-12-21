@@ -7,6 +7,7 @@ import type {
 } from "@/types";
 import { config } from "./config";
 import { shortHash } from "./format";
+import { addressHref } from "./linkify";
 
 const BASE_URL = config.horizonUrl;
 
@@ -106,6 +107,9 @@ interface HorizonTransaction {
   memo_type?: string;
   /** Fee bump fields. Horizon only sends these for a wrapped transaction. */
   fee_account?: string;
+  /** The M… forms, sent only when the transaction used a muxed account. */
+  source_account_muxed?: string;
+  fee_account_muxed?: string;
   fee_bump_transaction?: { hash: string };
   inner_transaction?: {
     hash: string;
@@ -420,6 +424,8 @@ function mapTransaction(r: HorizonTransaction): TransactionRecord {
     memo: r.memo ?? undefined,
     memoType: r.memo_type,
     feeAccount: r.fee_account,
+    sourceAccountMuxed: r.source_account_muxed,
+    feeAccountMuxed: r.fee_account_muxed,
     feeBumpTransaction: r.fee_bump_transaction
       ? { hash: r.fee_bump_transaction.hash }
       : undefined,
@@ -441,6 +447,17 @@ function assetLabel(type?: string, code?: string, issuer?: string): string {
   if (type === "native") return "XLM";
   if (code && issuer) return `${code}:${shortHash(issuer, 6)}`;
   return code ?? type ?? "unknown asset";
+}
+
+/** An account or contract field on an operation, linked to the record it names. */
+function addressField(label: string, value: unknown): OperationField {
+  const address = String(value ?? "");
+  return {
+    label,
+    value: address,
+    mono: true,
+    href: address ? addressHref(address) : undefined,
+  };
 }
 
 /** snake_case Horizon field names become readable labels in the raw fallback. */
@@ -491,8 +508,8 @@ export function mapOperation(r: HorizonOperation): OperationRecord {
   switch (r.type) {
     case "payment":
       fields.push(
-        { label: "From", value: String(r.from ?? ""), mono: true },
-        { label: "To", value: String(r.to ?? ""), mono: true },
+        addressField("From", r.from ?? ""),
+        addressField("To", r.to ?? ""),
         {
           label: "Asset",
           value: assetLabel(r.asset_type, r.asset_code, r.asset_issuer),
@@ -503,8 +520,8 @@ export function mapOperation(r: HorizonOperation): OperationRecord {
     case "path_payment_strict_send":
     case "path_payment_strict_receive":
       fields.push(
-        { label: "From", value: String(r.from ?? ""), mono: true },
-        { label: "To", value: String(r.to ?? ""), mono: true },
+        addressField("From", r.from ?? ""),
+        addressField("To", r.to ?? ""),
         {
           label: "Asset",
           value: assetLabel(r.asset_type, r.asset_code, r.asset_issuer),
@@ -523,13 +540,13 @@ export function mapOperation(r: HorizonOperation): OperationRecord {
       break;
     case "create_account":
       fields.push(
-        { label: "Account", value: String(r.account ?? ""), mono: true },
+        addressField("Account", r.account ?? ""),
         { label: "Starting balance", value: String(r.starting_balance ?? "") }
       );
       break;
     case "change_trust":
       fields.push(
-        { label: "Trustor", value: String(r.source_account ?? ""), mono: true },
+        addressField("Trustor", r.source_account ?? ""),
         {
           label: "Asset",
           value: assetLabel(r.asset_type, r.asset_code, r.asset_issuer),
