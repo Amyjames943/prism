@@ -9,6 +9,7 @@ import {
 } from "@/lib/soroban";
 import {
   getIndexedGaps,
+  getIndexedWasmUpgrades,
   getIndexerCursor,
   isIndexerConfigured,
 } from "@/lib/indexed-db";
@@ -59,6 +60,7 @@ export default async function ContractPage({ params }: Props) {
     fullStorage,
     historyGaps,
     indexerCursor,
+    wasmUpgrades,
   ] = await Promise.all([
     info?.executable === "wasm"
       ? getContractWasmInfo(contractId, info)
@@ -68,6 +70,7 @@ export default async function ContractPage({ params }: Props) {
     getFullStorageEntries(contractId),
     getIndexedGaps(),
     getIndexerCursor(),
+    getIndexedWasmUpgrades(contractId),
   ]);
 
   const rpcFallback = !isIndexerConfigured();
@@ -93,6 +96,8 @@ export default async function ContractPage({ params }: Props) {
             info={info}
             wasm={wasm}
             lookupUnavailable={lookupUnavailable}
+            contractId={contractId}
+            wasmUpgrades={wasmUpgrades}
           />
         </section>
 
