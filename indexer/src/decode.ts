@@ -30,17 +30,21 @@ export function decodeInvocation(
   try {
     const tx = unwrapTx(envelope);
     for (let opIndex = 0; opIndex < tx.operations().length; opIndex++) {
-      const op = tx.operations()[opIndex];
-      if (op.body().switch().name !== "invokeHostFunction") continue;
-      const hostFn = op.body().invokeHostFunctionOp().hostFunction();
-      if (hostFn.switch().name !== "hostFunctionTypeInvokeContract") continue;
-      const invoke = hostFn.invokeContract();
-      invocations.push({
-        contractId: Address.fromScAddress(invoke.contractAddress()).toString(),
-        functionName: invoke.functionName().toString(),
-        args: invoke.args().map(scValToDisplay),
-        opIndex,
-      });
+      try {
+        const op = tx.operations()[opIndex];
+        if (op.body().switch().name !== "invokeHostFunction") continue;
+        const hostFn = op.body().invokeHostFunctionOp().hostFunction();
+        if (hostFn.switch().name !== "hostFunctionTypeInvokeContract") continue;
+        const invoke = hostFn.invokeContract();
+        invocations.push({
+          contractId: Address.fromScAddress(invoke.contractAddress()).toString(),
+          functionName: invoke.functionName().toString(),
+          args: invoke.args().map(scValToDisplay),
+          opIndex,
+        });
+      } catch (err) {
+        console.warn(`Failed to decode operation at index ${opIndex}:`, err);
+      }
     }
     return invocations;
   } catch {
