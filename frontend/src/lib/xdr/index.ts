@@ -28,6 +28,8 @@ export {
   decodeDeployments,
   describeCredentials,
   getResourceUsage,
+  decodePreconditions,
+  decodeSignatures,
 } from "./invocation";
 export {
   describeAuthorizations,
