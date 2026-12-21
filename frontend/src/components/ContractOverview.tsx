@@ -1,5 +1,6 @@
 import type { ContractInfo, ContractWasmInfo } from "@/types";
 import { formatNumber } from "@/lib/format";
+import { storageStateLabel } from "@/lib/storage-state";
 import DetailRow from "@/components/DetailRow";
 import ErrorState from "@/components/ErrorState";
 
@@ -75,8 +76,20 @@ export default function ContractOverview({
       )}
       {info.liveUntilLedgerSeq !== undefined && (
         <DetailRow
-          label="Live Until Ledger"
-          value={`#${formatNumber(info.liveUntilLedgerSeq)}`}
+          label="Instance Live Until Ledger"
+          value={`#${formatNumber(info.liveUntilLedgerSeq)}${
+            info.instanceState
+              ? ` · ${storageStateLabel(info.instanceState)}`
+              : ""
+          }`}
+        />
+      )}
+      {info.codeLiveUntilLedgerSeq !== undefined && (
+        <DetailRow
+          label="Code Live Until Ledger"
+          value={`#${formatNumber(info.codeLiveUntilLedgerSeq)}${
+            info.codeState ? ` · ${storageStateLabel(info.codeState)}` : ""
+          }`}
         />
       )}
       {info.lastModifiedLedgerSeq !== undefined && (
