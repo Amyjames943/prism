@@ -9,6 +9,8 @@ import type {
   OperationInvocation,
   ResourceUsage,
   SorobanInvocation,
+  TransactionPreconditions,
+  TransactionSignatures,
 } from "@/types";
 import { scValToDisplay } from "./display";
 
@@ -292,5 +294,81 @@ export function getResourceUsage(
     };
   } catch {
     return null;
+  }
+}
+
+/**
+ * The preconditions an envelope states: time and ledger bounds, sequence
+ * conditions and extra signers. Null when it states none. Fee bumps unwrap to
+ * the inner transaction, which is where the preconditions live.
+ */
+export function decodePreconditions(
+  envelope: xdr.TransactionEnvelope
+): TransactionPreconditions | null {
+  const tx = v1Tx(envelope);
+  if (!tx) return null;
+  const cond = tx.cond();
+  const kind = cond.switch().name;
+  if (kind === "precondNone") return null;
+  if (kind === "precondTime") {
+    const bounds = cond.timeBounds();
+    return {
+      timeBounds: {
+        minTime: bounds.minTime().toString(),
+        maxTime: bounds.maxTime().toString(),
+      },
+      extraSignerCount: 0,
+    };
+  }
+  const v2 = cond.v2();
+  const timeBounds = v2.timeBounds();
+  const ledgerBounds = v2.ledgerBounds();
+  const minSeqNum = v2.minSeqNum();
+  const minSeqAge = v2.minSeqAge().toString();
+  const minSeqLedgerGap = v2.minSeqLedgerGap();
+  return {
+    timeBounds: timeBounds
+      ? {
+          minTime: timeBounds.minTime().toString(),
+          maxTime: timeBounds.maxTime().toString(),
+        }
+      : undefined,
+    ledgerBounds: ledgerBounds
+      ? {
+          minLedger: ledgerBounds.minLedger(),
+          maxLedger: ledgerBounds.maxLedger(),
+        }
+      : undefined,
+    minSeqNum: minSeqNum ? minSeqNum.toString() : undefined,
+    minSeqAge: minSeqAge === "0" ? undefined : minSeqAge,
+    minSeqLedgerGap: minSeqLedgerGap || undefined,
+    extraSignerCount: v2.extraSigners().length,
+  };
+}
+
+/**
+ * The signature hints on an envelope. A hint is the last four bytes of the
+ * signing key, so it says which key signed without revealing the signature.
+ * Fee bumps list the outer signatures and the wrapped transaction's own.
+ */
+export function decodeSignatures(
+  envelope: xdr.TransactionEnvelope
+): TransactionSignatures | null {
+  const hints = (sigs: xdr.DecoratedSignature[]) =>
+    sigs.map((s) => s.hint().toString("hex"));
+  switch (envelope.switch().name) {
+    case "envelopeTypeTxV0":
+      return { outer: hints(envelope.v0().signatures()) };
+    case "envelopeTypeTx":
+      return { outer: hints(envelope.v1().signatures()) };
+    case "envelopeTypeTxFeeBump": {
+      const bump = envelope.feeBump();
+      return {
+        outer: hints(bump.signatures()),
+        inner: hints(bump.tx().innerTx().v1().signatures()),
+      };
+    }
+    default:
+      return null;
   }
 }
