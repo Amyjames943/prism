@@ -25,6 +25,10 @@ export interface TransactionRecord {
   memoType?: string;
   /** On a fee bump transaction, the account that paid the outer (bump) fee. */
   feeAccount?: string;
+  /** The M… form of the source account, when the transaction used a muxed account. */
+  sourceAccountMuxed?: string;
+  /** The M… form of the fee account, when the fee bump used a muxed account. */
+  feeAccountMuxed?: string;
   /** On a fee bump transaction, the outer envelope and its hash. */
   feeBumpTransaction?: { hash: string };
   /** On a fee bump transaction, the wrapped transaction and its own fee. */
@@ -38,11 +42,32 @@ export interface TransactionRecord {
   pagingToken?: string;
 }
 
+/** The preconditions a transaction states, decoded from its envelope. */
+export interface TransactionPreconditions {
+  /** Unix times in seconds, as decimal strings. A bound of "0" is open. */
+  timeBounds?: { minTime: string; maxTime: string };
+  /** A maxLedger of 0 means no upper bound. */
+  ledgerBounds?: { minLedger: number; maxLedger: number };
+  minSeqNum?: string;
+  minSeqAge?: string;
+  minSeqLedgerGap?: number;
+  extraSignerCount: number;
+}
+
+/** The four-byte hints of an envelope's signatures, in hex. */
+export interface TransactionSignatures {
+  outer: string[];
+  /** Fee bumps only: the signatures on the wrapped transaction. */
+  inner?: string[];
+}
+
 /** One labelled field of a decoded operation. */
 export interface OperationField {
   label: string;
   value: string;
   mono?: boolean;
+  /** Set when the value names a record, so it can link to it. */
+  href?: string;
 }
 
 /**
