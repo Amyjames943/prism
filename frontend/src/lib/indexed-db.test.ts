@@ -1,11 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   checkDatabaseHealth,
+  collapseWasmHashChanges,
+  getIndexedStorageEntries,
   isIndexerConfigured,
   poolConfigFromEnv,
+  getIndexedInvocationReturnValue,
+  getIndexedInvocations,
+  getIndexedContract,
+  getIndexedContractsByCreator,
+  getIndexedTransactionEvents,
+  getIndexedEvents,
+  getIndexedStorageEntries,
 } from "./indexed-db";
 
+const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }));
+vi.mock("pg", () => ({
+  Pool: class {
+    query = queryMock;
+  },
+}));
+
 const DATABASE_URL = "postgresql://prism:prism@db.example.com:5432/prism";
+const REAL_DATABASE_URL = process.env.DATABASE_URL;
 
 describe("poolConfigFromEnv", () => {
   it("keeps pg's defaults when nothing is configured", () => {
@@ -83,5 +100,46 @@ describe("isIndexerConfigured and checkDatabaseHealth", () => {
     } finally {
       if (originalUrl) process.env.DATABASE_URL = originalUrl;
     }
+  });
+});
+
+describe("getIndexedStorageEntries", () => {
+  it("leaves the __wasm_hash__ bookkeeping row out of the storage entries", async () => {
+    vi.stubEnv("DATABASE_URL", DATABASE_URL);
+    queryMock.mockResolvedValueOnce({
+      rows: [
+        {
+          durability: "instance",
+          keyDisplay: "__wasm_hash__",
+          valueDisplay: "ab".repeat(32),
+          ledger: 10,
+          changeType: "updated",
+          liveUntilLedger: null,
+        },
+        {
+          durability: "persistent",
+          keyDisplay: '"Admin"',
+          valueDisplay: "GABC",
+          ledger: 11,
+          changeType: "created",
+          liveUntilLedger: 500,
+        },
+      ],
+    });
+    const entries = await getIndexedStorageEntries("CAAA");
+    expect(entries.map((e) => e.keyDisplay)).toEqual(['"Admin"']);
+    vi.unstubAllEnvs();
+  });
+});
+
+describe("collapseWasmHashChanges", () => {
+  it("lists the deployed hash and then the upgraded hash, in ledger order", () => {
+    const rows = [
+      { wasmHash: "aa", ledger: 100, txHash: "t1" },
+      // The instance is rewritten without a hash change: not an upgrade.
+      { wasmHash: "aa", ledger: 150, txHash: "t2" },
+      { wasmHash: "bb", ledger: 200, txHash: "t3" },
+    ];
+    expect(collapseWasmHashChanges(rows)).toEqual([rows[0], rows[2]]);
   });
 });

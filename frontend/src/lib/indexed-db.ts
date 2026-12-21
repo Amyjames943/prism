@@ -111,16 +111,16 @@ export async function getIndexedInvocations(
 ): Promise<HistoryPage<IndexedInvocation>> {
   if (!isIndexerConfigured()) return { items: [], nextCursor: null };
   const { rows } = await getPool().query(
-    `SELECT id, "txHash", ledger, "createdAt", "functionName", args, successful, "sourceAccount"
+    `SELECT id, "txHash", ledger, "createdAt", "functionName", args, successful, "sourceAccount", "applicationOrder", "opIndex"
      FROM "Invocation"
      WHERE "contractId" = $1
-       AND ($2::int IS NULL OR (ledger, id) < ($2::int, $3::text))
+       AND ($2::int IS NULL OR (ledger, "applicationOrder", "opIndex", id) < ($2::int, $3::int, $4::int, $5::text))
      ORDER BY ledger DESC,
-              split_part("eventId", '-', 3)::int DESC,
-              split_part("eventId", '-', 2)::int DESC,
+              "applicationOrder" DESC NULLS LAST,
+              "opIndex" DESC,
               id DESC
-     LIMIT $4`,
-    [contractId, before?.ledger ?? null, before?.id ?? null, limit + 1]
+     LIMIT $6`,
+    [contractId, before?.ledger ?? null, before?.applicationOrder ?? null, before?.opIndex ?? null, before?.id ?? null, limit + 1]
   );
   const page = takePage(rows, limit);
   return {
@@ -196,10 +196,10 @@ export async function getIndexedTransactionEvents(
 ): Promise<(IndexedEvent & { contractId: string })[] | null> {
   if (!isIndexerConfigured()) return null;
   const { rows } = await getPool().query(
-    `SELECT id, "eventId", "contractId", type, topic, value, ledger, "createdAt"
+    `SELECT id, "eventId", "contractId", type, topic, value, ledger, "createdAt", "opIndex", "eventIndex"
      FROM "ContractEventRecord"
      WHERE "txHash" = $1
-     ORDER BY ledger, id`,
+     ORDER BY ledger, "opIndex", "eventIndex"`,
     [txHash]
   );
   return rows.map((r) => ({
@@ -220,13 +220,13 @@ export async function getIndexedEvents(
 ): Promise<HistoryPage<IndexedEvent>> {
   if (!isIndexerConfigured()) return { items: [], nextCursor: null };
   const { rows } = await getPool().query(
-    `SELECT id, "eventId", type, topic, value, "txHash", ledger, "createdAt"
+    `SELECT id, "eventId", type, topic, value, "txHash", ledger, "createdAt", "applicationOrder", "opIndex", "eventIndex"
      FROM "ContractEventRecord"
      WHERE "contractId" = $1
-       AND ($2::int IS NULL OR (ledger, id) < ($2::int, $3::text))
-     ORDER BY ledger DESC, id DESC
-     LIMIT $4`,
-    [contractId, before?.ledger ?? null, before?.id ?? null, limit + 1]
+       AND ($2::int IS NULL OR (ledger, "applicationOrder", "opIndex", "eventIndex", id) < ($2::int, $3::int, $4::int, $5::int, $6::text))
+     ORDER BY ledger DESC, "applicationOrder" DESC NULLS LAST, "opIndex" DESC, "eventIndex" DESC, id DESC
+     LIMIT $7`,
+    [contractId, before?.ledger ?? null, before?.applicationOrder ?? null, before?.opIndex ?? null, before?.eventIndex ?? null, before?.id ?? null, limit + 1]
   );
   const page = takePage(rows, limit);
   return {
@@ -242,6 +242,12 @@ export async function getIndexedEvents(
     nextCursor: page.nextCursor,
   };
 }
+
+/**
+ * Key the indexer stores for an instance's WASM hash (see indexer decode.ts).
+ * It is bookkeeping for upgrade tracking, not a contract storage key.
+ */
+export const WASM_HASH_KEY = "__wasm_hash__";
 
 export interface IndexedStorageEntry {
   liveUntilLedger: number | null;
@@ -278,6 +284,9 @@ export async function getIndexedStorageEntries(
   );
   return rows
     .filter((r) => r.changeType !== "removed")
+    .filter(
+      (r) => !(r.durability === "instance" && r.keyDisplay === WASM_HASH_KEY)
+    )
     .map((r) => ({
       durability: r.durability,
       keyDisplay: r.keyDisplay,
@@ -285,6 +294,56 @@ export async function getIndexedStorageEntries(
       ledger: r.ledger,
       liveUntilLedger: r.liveUntilLedger ?? null,
     }));
+}
+
+export interface IndexedWasmUpgrade {
+  wasmHash: string;
+  ledger: number;
+  txHash: string;
+  createdAt: string;
+}
+
+/**
+ * Keep only the entries where the WASM hash changed, so the first entry is the
+ * deployed code and each later one is an upgrade. The indexer writes the
+ * instance row on every instance update, so unchanged hashes repeat. Input
+ * must be in ledger order.
+ */
+export function collapseWasmHashChanges<T extends { wasmHash: string }>(
+  changes: T[]
+): T[] {
+  const out: T[] = [];
+  for (const change of changes) {
+    if (out.length === 0 || out[out.length - 1].wasmHash !== change.wasmHash) {
+      out.push(change);
+    }
+  }
+  return out;
+}
+
+/** Every WASM hash the contract's instance has had since the indexer started, oldest first. */
+export async function getIndexedWasmUpgrades(
+  contractId: string
+): Promise<IndexedWasmUpgrade[]> {
+  if (!isIndexerConfigured()) return [];
+  const { rows } = await getPool().query(
+    `SELECT "valueDisplay", ledger, "txHash", "createdAt"
+     FROM "StorageChange"
+     WHERE "contractId" = $1
+       AND durability = 'instance'
+       AND "keyDisplay" = $2
+       AND "changeType" IN ('created', 'updated')
+     ORDER BY ledger, "opIndex", id`,
+    [contractId, WASM_HASH_KEY]
+  );
+  return collapseWasmHashChanges(
+    rows.map((r) => ({
+      wasmHash: r.valueDisplay,
+      ledger: r.ledger,
+      txHash: r.txHash,
+      createdAt: r.createdAt.toISOString(),
+    }))
+  );
 }
 
 export interface IndexedGap {

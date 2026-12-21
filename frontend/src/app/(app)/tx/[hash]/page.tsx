@@ -228,7 +228,7 @@ export default async function TxPage({ params }: Props) {
         <CopyButton value={hash} what="transaction hash" />
       </div>
 
-      <div className="rounded-xl border border-prism-border bg-prism-surface p-6 space-y-4">
+      <dl className="rounded-xl border border-prism-border bg-prism-surface p-6 grid grid-cols-2 gap-4 auto-rows-max">
         <DetailRow
           label="Status"
           value={tx.successful ? "✓ Success" : "✗ Failed"}
@@ -337,7 +337,7 @@ export default async function TxPage({ params }: Props) {
         {memo && (
           <DetailRow label={memo.label} value={memo.value} mono={memo.mono} />
         )}
-      </div>
+      </dl>
 
       {operations.length > 0 && (
         <div className="mt-6 rounded-xl border border-prism-border bg-prism-surface p-6">
@@ -481,23 +481,30 @@ export default async function TxPage({ params }: Props) {
       {invocations.map((invocation, i) => (
         <div
           key={invocation.operationIndex}
-          className="mt-6 rounded-xl border border-prism-border bg-prism-surface p-6 space-y-4"
+          className="mt-6 rounded-xl border border-prism-border bg-prism-surface p-6"
         >
-          <h2 className="text-lg font-semibold mb-1">
+          <h2 className="text-lg font-semibold mb-4">
             Soroban Invocation{" "}
             <span className="text-sm font-mono text-prism-muted">
               operation #{invocation.operationIndex}
             </span>
           </h2>
-          <DetailRow
-            label="Contract"
-            value={invocation.contractId}
-            mono
-            link={`/contract/${invocation.contractId}`}
-          />
-          <DetailRow label="Function" value={invocation.functionName} mono />
+          <dl className="grid grid-cols-2 gap-4 auto-rows-max mb-4">
+            <DetailRow
+              label="Contract"
+              value={invocation.contractId}
+              mono
+              link={`/contract/${invocation.contractId}`}
+            />
+            <DetailRow label="Function" value={invocation.functionName} mono />
+            {/* Return value and resource usage describe the whole transaction, so they appear once, under the first call. */}
+            {i === 0 && returnValue !== null && (
+              <DetailRow label="Return Value" value={returnValue} mono />
+            )}
+            {i === 0 && resourceRows}
+          </dl>
           {invocation.args.length > 0 && (
-            <div className="border-b border-prism-border pb-3">
+            <div className="border-b border-prism-border pb-3 mb-4">
               <p className="text-prism-muted text-sm mb-2">Arguments</p>
               <div className="space-y-1">
                 {invocation.args.map((a, i) => (
@@ -516,11 +523,6 @@ export default async function TxPage({ params }: Props) {
               entries={authorizationsFor(invocation.operationIndex)}
             />
           )}
-          {/* Return value and resource usage describe the whole transaction, so they appear once, under the first call. */}
-          {i === 0 && returnValue !== null && (
-            <DetailRow label="Return Value" value={returnValue} mono />
-          )}
-          {i === 0 && resourceRows}
         </div>
       ))}
 
@@ -546,9 +548,11 @@ export default async function TxPage({ params }: Props) {
       )}
 
       {resources && invocations.length === 0 && (
-        <div className="mt-6 rounded-xl border border-prism-border bg-prism-surface p-6 space-y-4">
-          <h2 className="text-lg font-semibold">Soroban Resources</h2>
-          {resourceRows}
+        <div className="mt-6 rounded-xl border border-prism-border bg-prism-surface p-6">
+          <h2 className="text-lg font-semibold mb-4">Soroban Resources</h2>
+          <dl className="grid grid-cols-2 gap-4 auto-rows-max">
+            {resourceRows}
+          </dl>
         </div>
       )}
     </div>

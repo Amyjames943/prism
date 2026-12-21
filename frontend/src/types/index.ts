@@ -165,6 +165,11 @@ export interface ContractInfo {
   };
   creator?: string;
   deploymentLedger?: number;
+  /** The WASM code entry's TTL, when the contract is WASM-backed and RPC returned it. */
+  codeLiveUntilLedgerSeq?: number;
+  /** Live or archived for the instance and code entries, against the latest ledger. */
+  instanceState?: StorageEntryState;
+  codeState?: StorageEntryState;
 }
 
 export interface ContractFunctionSpec {
@@ -304,6 +309,7 @@ export interface InvocationHistoryItem {
   functionName?: string;
   args?: string[];
   successful: boolean;
+  /** The source account that submitted the call. Only the indexer stores it. */
+  caller?: string;
 }
 
-export type Network = "testnet" | "mainnet";

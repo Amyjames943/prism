@@ -1,5 +1,8 @@
+import Link from "next/link";
 import type { ContractInfo, ContractWasmInfo } from "@/types";
+import type { IndexedWasmUpgrade } from "@/lib/indexed-db";
 import { formatNumber } from "@/lib/format";
+import { storageStateLabel } from "@/lib/storage-state";
 import DetailRow from "@/components/DetailRow";
 import ErrorState from "@/components/ErrorState";
 
@@ -7,12 +10,16 @@ interface Props {
   info: ContractInfo | null;
   wasm: ContractWasmInfo | null;
   lookupUnavailable?: boolean;
+  contractId?: string;
+  wasmUpgrades?: IndexedWasmUpgrade[];
 }
 
 export default function ContractOverview({
   info,
   wasm,
   lookupUnavailable = false,
+  contractId,
+  wasmUpgrades = [],
 }: Props) {
   if (!info) {
     return (
@@ -73,36 +80,152 @@ export default function ContractOverview({
           value={`${formatNumber(wasm.size)} bytes`}
         />
       )}
+      {contractId && info.executable === "wasm" && (
+        <div className="flex justify-between border-b border-prism-border pb-3 last:border-0 last:pb-0 gap-4">
+          <span className="text-prism-muted text-sm shrink-0">WASM Binary</span>
+          <a
+            href={`/api/contract/${contractId}/wasm?format=wasm`}
+            download
+            className="text-sm text-right text-prism-accent hover:underline"
+          >
+            Download .wasm
+          </a>
+        </div>
+      )}
       {info.liveUntilLedgerSeq !== undefined && (
         <DetailRow
-          label="Live Until Ledger"
-          value={`#${formatNumber(info.liveUntilLedgerSeq)}`}
+          label="Instance Live Until Ledger"
+          value={`#${formatNumber(info.liveUntilLedgerSeq)}${
+            info.instanceState
+              ? ` · ${storageStateLabel(info.instanceState)}`
+              : ""
+          }`}
+        />
+      )}
+      {info.codeLiveUntilLedgerSeq !== undefined && (
+        <DetailRow
+          label="Code Live Until Ledger"
+          value={`#${formatNumber(info.codeLiveUntilLedgerSeq)}${
+            info.codeState ? ` · ${storageStateLabel(info.codeState)}` : ""
+          }`}
         />
       )}
       {info.lastModifiedLedgerSeq !== undefined && (
         <DetailRow
-          label="Last Modified Ledger"
-          value={`#${formatNumber(info.lastModifiedLedgerSeq)}`}
+          label="Executable"
+          value={
+            info.executable === "wasm"
+              ? "WASM contract"
+              : "Stellar Asset Contract"
+          }
         />
-      )}
-      {info.creator && (
-        <DetailRow
-          label="Creator"
-          value={info.creator}
-          mono
-          link={`/account/${info.creator}`}
-        />
-      )}
-      {info.deploymentLedger !== undefined && (
-        <DetailRow
-          label="Deployment Ledger"
-          value={`#${formatNumber(info.deploymentLedger)}`}
-          link={`/ledger/${info.deploymentLedger}`}
-        />
+        {info.assetDetails && (
+          <>
+            {info.assetDetails.name && (
+              <DetailRow label="Name" value={info.assetDetails.name} />
+            )}
+            {info.assetDetails.symbol && (
+              <DetailRow label="Symbol" value={info.assetDetails.symbol} />
+            )}
+            {info.assetDetails.decimals !== undefined && (
+              <DetailRow
+                label="Decimals"
+                value={String(info.assetDetails.decimals)}
+              />
+            )}
+            {assetIssuer && (
+              <DetailRow
+                label="Issuer"
+                value={assetIssuer}
+                mono
+                link={`/account/${assetIssuer}`}
+              />
+            )}
+          </>
+        )}
+        {info.wasmHash && (
+          <DetailRow label="WASM Hash" value={info.wasmHash} mono />
+        )}
+        {wasm && (
+          <DetailRow
+            label="WASM Size"
+            value={`${formatNumber(wasm.size)} bytes`}
+          />
+        )}
+        {info.liveUntilLedgerSeq !== undefined && (
+          <DetailRow
+            label="Live Until Ledger"
+            value={`#${formatNumber(info.liveUntilLedgerSeq)}`}
+          />
+        )}
+        {info.lastModifiedLedgerSeq !== undefined && (
+          <DetailRow
+            label="Last Modified Ledger"
+            value={`#${formatNumber(info.lastModifiedLedgerSeq)}`}
+          />
+        )}
+        {info.creator && (
+          <DetailRow
+            label="Creator"
+            value={info.creator}
+            mono
+            link={`/account/${info.creator}`}
+          />
+        )}
+        {info.deploymentLedger !== undefined && (
+          <DetailRow
+            label="Deployment Ledger"
+            value={`#${formatNumber(info.deploymentLedger)}`}
+            link={`/ledger/${info.deploymentLedger}`}
+          />
+        )}
+      </dl>
+
+      {wasmUpgrades.length > 0 && (
+        <div className="pt-2">
+          <p className="text-prism-muted text-sm mb-2">
+            WASM history ({wasmUpgrades.length})
+          </p>
+          <div className="rounded-lg border border-prism-border overflow-x-auto">
+            <table className="w-full text-xs">
+              <tbody>
+                {wasmUpgrades.map((u, i) => (
+                  <tr
+                    key={`${u.ledger}-${u.txHash}`}
+                    className="border-b border-prism-border last:border-0"
+                  >
+                    <td className="px-3 py-2 text-prism-muted whitespace-nowrap align-top">
+                      {i === 0 ? "Deployed" : "Upgraded"}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-prism-muted break-all">
+                      {u.wasmHash}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <Link
+                        href={`/ledger/${u.ledger}`}
+                        className="text-prism-accent hover:underline"
+                      >
+                        #{formatNumber(u.ledger)}
+                      </Link>
+                    </td>
+                    <td className="px-3 py-2 font-mono">
+                      <Link
+                        href={`/tx/${u.txHash}`}
+                        className="text-prism-accent hover:underline"
+                      >
+                        {u.txHash.slice(0, 10)}…
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
 
       {wasm && wasm.functions.length > 0 && (
-        <div className="pt-2">
+        <div className="mt-4 pt-4 border-t border-prism-border">
           <p className="text-prism-muted text-sm mb-2">
             Functions ({wasm.functions.length})
           </p>
@@ -132,7 +255,7 @@ export default function ContractOverview({
         </div>
       )}
       {wasm && wasm.events.length > 0 && (
-        <div className="pt-2">
+        <div className="mt-4 pt-4 border-t border-prism-border">
           <p className="text-prism-muted text-sm mb-2">
             Events ({wasm.events.length})
           </p>
@@ -185,7 +308,7 @@ export default function ContractOverview({
         </div>
       )}
       {wasm && wasm.types.length > 0 && (
-        <div className="pt-2">
+        <div className="mt-4 pt-4 border-t border-prism-border">
           <p className="text-prism-muted text-sm mb-2">
             Types ({wasm.types.length})
           </p>
@@ -230,7 +353,7 @@ export default function ContractOverview({
         </div>
       )}
       {wasm && wasm.functions.length === 0 && (
-        <p className="text-prism-muted text-xs pt-2">
+        <p className="text-prism-muted text-xs mt-4 pt-4 border-t border-prism-border">
           No embedded ABI found for this contract — not every contract includes
           one.
         </p>

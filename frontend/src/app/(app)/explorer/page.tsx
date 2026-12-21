@@ -3,8 +3,15 @@ import SearchBar from "@/components/SearchBar";
 import LedgerStats from "@/components/LedgerStats";
 import TransactionCard from "@/components/TransactionCard";
 import AutoRefresh from "@/components/AutoRefresh";
+import AutoRefreshStatusReporter from "@/components/AutoRefreshStatusReporter";
+import { AutoRefreshProvider } from "@/lib/auto-refresh-state";
 import EmptyState from "@/components/EmptyState";
-import { getLatestLedger, getRecentTransactions } from "@/lib/horizon";
+import {
+  getLatestLedger,
+  getNetworkPulse,
+  getRecentTransactions,
+  type NetworkPulse,
+} from "@/lib/horizon";
 import type { LedgerRecord, TransactionRecord } from "@/types";
 
 export const dynamic = "force-dynamic";
@@ -12,21 +19,29 @@ export const dynamic = "force-dynamic";
 export default async function Home() {
   let ledger: LedgerRecord | null = null;
   let transactions: TransactionRecord[] = [];
+  let pulse: NetworkPulse | null = null;
   let loadFailed = false;
 
   try {
-    [ledger, transactions] = await Promise.all([
+    const [latest, recent, networkPulse] = await Promise.all([
       getLatestLedger(),
       getRecentTransactions(10),
+      // TPS and close time are extras; a failure here should not hide the page.
+      getNetworkPulse().catch(() => null),
     ]);
+    ledger = latest;
+    transactions = recent;
+    pulse = networkPulse;
   } catch {
     // Horizon didn't answer. That is not the same as an empty network, so say so.
     loadFailed = true;
   }
 
   return (
-    <div>
-      <AutoRefresh intervalMs={6000} />
+    <AutoRefreshProvider baseInterval={6000}>
+      <div>
+        <AutoRefresh intervalMs={6000} />
+        <AutoRefreshStatusReporter failed={loadFailed} />
 
       <section className="text-center py-12">
         <h1 className="text-4xl font-bold mb-2">Prism</h1>
@@ -36,7 +51,7 @@ export default async function Home() {
         <SearchBar />
       </section>
 
-      {ledger && <LedgerStats ledger={ledger} />}
+      {ledger && <LedgerStats ledger={ledger} pulse={pulse} />}
 
       <section className="mt-10">
         <h2 className="text-xl font-semibold mb-4 flex items-center gap-2">
@@ -75,6 +90,7 @@ export default async function Home() {
           </div>
         )}
       </section>
-    </div>
+      </div>
+    </AutoRefreshProvider>
   );
 }

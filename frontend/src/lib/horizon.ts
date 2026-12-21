@@ -470,7 +470,40 @@ function fieldLabel(name: string): string {
  * operation types; for everything else it dumps the scalar fields verbatim so
  * the information is still on screen rather than silently disappearing.
  */
-function mapOperation(r: HorizonOperation): OperationRecord {
+/** Horizon lists flag names as an array; join them for display, or return nothing. */
+function flagList(v: unknown): string {
+  return Array.isArray(v) ? v.map(String).join(", ") : "";
+}
+
+/** Render a list of { asset, amount } reserve entries as one line. */
+function reservesLabel(v: unknown): string {
+  if (!Array.isArray(v)) return "";
+  return v
+    .map((r: { asset?: string; amount?: string }) => `${r.amount ?? "?"} ${r.asset ?? ""}`.trim())
+    .join(", ");
+}
+
+/**
+ * Decode a manage_data value. Horizon sends it base64-encoded; show the text when
+ * it is valid, printable UTF-8, and keep the base64 otherwise. A null value means
+ * the entry was deleted.
+ */
+export function decodeManageDataValue(value: unknown): string {
+  if (value === null) return "(deleted)";
+  if (typeof value !== "string" || value === "") return "";
+  try {
+    const bytes = Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) {
+      return `${value} (base64)`;
+    }
+    return text;
+  } catch {
+    return `${value} (base64)`;
+  }
+}
+
+export function mapOperation(r: HorizonOperation): OperationRecord {
   const fields: OperationField[] = [];
   switch (r.type) {
     case "payment":
@@ -551,6 +584,21 @@ function mapOperation(r: HorizonOperation): OperationRecord {
     case "bump_sequence":
       fields.push({ label: "Bump to", value: String(r.bump_to ?? "") });
       break;
+    case "extend_footprint_ttl":
+      fields.push(
+        { label: "Extend to", value: String(r.extend_to ?? "") },
+        {
+          label: "Entries",
+          value: "Read-only footprint of this transaction",
+        }
+      );
+      break;
+    case "restore_footprint":
+      fields.push({
+        label: "Entries",
+        value: "Read-write footprint of this transaction",
+      });
+      break;
     default:
       // Unknown operation type: show every scalar field so nothing is hidden.
       for (const [key, value] of Object.entries(r)) {
@@ -578,6 +626,8 @@ function mapOperation(r: HorizonOperation): OperationRecord {
       "manage_buy_offer",
       "invoke_host_function",
       "bump_sequence",
+      "extend_footprint_ttl",
+      "restore_footprint",
     ].includes(r.type),
   };
 }
