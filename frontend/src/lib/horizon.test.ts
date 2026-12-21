@@ -286,3 +286,44 @@ describe("getAccount", () => {
     expect(balance.assetCode).toBeUndefined();
   });
 });
+
+describe("getTransactionOperations footprint operations", () => {
+  it("decodes extend_footprint_ttl and restore_footprint instead of the raw fallback", async () => {
+    mockFetchOnce({
+      _embedded: {
+        records: [
+          {
+            id: "1",
+            type: "extend_footprint_ttl",
+            source_account: "GCLWKHHH",
+            extend_to: 5000,
+          },
+          { id: "2", type: "restore_footprint", source_account: "GCLWKHHH" },
+        ],
+      },
+    });
+    const { getTransactionOperations } = await import("./horizon");
+    const [extend, restore] = await getTransactionOperations("deadbeef");
+    expect(extend).toMatchObject({
+      type: "extend_footprint_ttl",
+      raw: false,
+      fields: [
+        { label: "Extend to", value: "5000" },
+        {
+          label: "Entries",
+          value: "Read-only footprint of this transaction",
+        },
+      ],
+    });
+    expect(restore).toMatchObject({
+      type: "restore_footprint",
+      raw: false,
+      fields: [
+        {
+          label: "Entries",
+          value: "Read-write footprint of this transaction",
+        },
+      ],
+    });
+  });
+});
