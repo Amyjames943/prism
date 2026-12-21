@@ -1,5 +1,6 @@
 import type { ContractInfo, ContractWasmInfo } from "@/types";
 import { formatNumber } from "@/lib/format";
+import { storageStateLabel } from "@/lib/storage-state";
 import DetailRow from "@/components/DetailRow";
 import ErrorState from "@/components/ErrorState";
 
@@ -31,8 +32,67 @@ export default function ContractOverview({
     : undefined;
 
   return (
-    <div className="rounded-xl border border-prism-border bg-prism-surface p-6">
-      <dl className="grid grid-cols-2 gap-4 auto-rows-max">
+    <div className="rounded-xl border border-prism-border bg-prism-surface p-6 space-y-4">
+      <DetailRow
+        label="Executable"
+        value={
+          info.executable === "wasm"
+            ? "WASM contract"
+            : "Stellar Asset Contract"
+        }
+      />
+      {info.assetDetails && (
+        <>
+          {info.assetDetails.name && (
+            <DetailRow label="Name" value={info.assetDetails.name} />
+          )}
+          {info.assetDetails.symbol && (
+            <DetailRow label="Symbol" value={info.assetDetails.symbol} />
+          )}
+          {info.assetDetails.decimals !== undefined && (
+            <DetailRow
+              label="Decimals"
+              value={String(info.assetDetails.decimals)}
+            />
+          )}
+          {assetIssuer && (
+            <DetailRow
+              label="Issuer"
+              value={assetIssuer}
+              mono
+              link={`/account/${assetIssuer}`}
+            />
+          )}
+        </>
+      )}
+      {info.wasmHash && (
+        <DetailRow label="WASM Hash" value={info.wasmHash} mono />
+      )}
+      {wasm && (
+        <DetailRow
+          label="WASM Size"
+          value={`${formatNumber(wasm.size)} bytes`}
+        />
+      )}
+      {info.liveUntilLedgerSeq !== undefined && (
+        <DetailRow
+          label="Instance Live Until Ledger"
+          value={`#${formatNumber(info.liveUntilLedgerSeq)}${
+            info.instanceState
+              ? ` · ${storageStateLabel(info.instanceState)}`
+              : ""
+          }`}
+        />
+      )}
+      {info.codeLiveUntilLedgerSeq !== undefined && (
+        <DetailRow
+          label="Code Live Until Ledger"
+          value={`#${formatNumber(info.codeLiveUntilLedgerSeq)}${
+            info.codeState ? ` · ${storageStateLabel(info.codeState)}` : ""
+          }`}
+        />
+      )}
+      {info.lastModifiedLedgerSeq !== undefined && (
         <DetailRow
           label="Executable"
           value={
