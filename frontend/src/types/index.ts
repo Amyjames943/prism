@@ -288,4 +288,3 @@ export interface InvocationHistoryItem {
   caller?: string;
 }
 
-export type Network = "testnet" | "mainnet";
